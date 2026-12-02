@@ -202,7 +202,7 @@ class InvoiceSeeder extends Seeder
         }
 
         $paidAt = $invoice->invoice_date->copy()->addDays(fake()->numberBetween(1, min(40, max(1, $age))))->min(today());
-        $method = fake()->randomElement([PaymentMethod::Transfer, PaymentMethod::Transfer, PaymentMethod::Transfer, PaymentMethod::Card]);
+        $method = PaymentMethod::Transfer;
 
         // Occasionally paid in two parts, sometimes the second part is still missing
         if ($total > 300 && fake()->boolean(15)) {

@@ -39,7 +39,6 @@ const form = useForm({
 const methods = [
     { value: 'transfer', label: 'Überweisung' },
     { value: 'cash', label: 'Bar' },
-    { value: 'card', label: 'Karte' },
 ];
 const methodLabel = (value) => methods.find(m => m.value === value)?.label ?? value;
 

@@ -2,7 +2,6 @@
     $money = fn ($value) => '€ '.number_format((float) $value, 2, ',', '.');
     $how = match ($payment->method) {
         \App\Enums\PaymentMethod::Cash => 'in bar',
-        \App\Enums\PaymentMethod::Card => 'per Karte',
         default => 'per Überweisung',
     };
     $replyTo = $issuer['email'] ?? null;

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\PaymentMethod;
 use App\Models\Invoice;
 use App\Models\InvoicePayment;
 use App\Models\User;
@@ -12,6 +13,11 @@ use ZipArchive;
 /**
  * Builds the accountant export (CSV files + invoice PDFs) for a period.
  * Everything is generated in memory or in a temp file that is deleted after sending.
+ *
+ * The accountant starts from a payment on the bank statement and looks for its invoice: per
+ * payment of the period, "Überweisungen/" holds the invoice and "Bar/" the invoice plus the
+ * payment confirmation, all named after the payment date ("2026.11.03_2026-013_Kunde.pdf").
+ * "Rechnungen/" keeps all invoices of the period by invoice date.
  */
 class AccountingExport
 {
@@ -23,7 +29,7 @@ class AccountingExport
         'cancelled' => 'Storniert',
     ];
 
-    public function __construct(private InvoicePdf $pdf)
+    public function __construct(private InvoicePdf $pdf, private PaymentReceiptPdf $receiptPdf)
     {
     }
 
@@ -50,7 +56,8 @@ class AccountingExport
     public function payments(User $user, Carbon $from, Carbon $to): Collection
     {
         return InvoicePayment::query()
-            ->with('invoice.items')
+            // All payments of the invoice: numbering partial payments
+            ->with(['invoice.items', 'invoice.payments'])
             ->whereHas('invoice', fn ($query) => $query->where('user_id', $user->id))
             ->whereBetween('paid_at', [$from->toDateString(), $to->toDateString()])
             ->orderBy('paid_at')
@@ -164,13 +171,47 @@ class AccountingExport
         $zip->addFromString('zahlungen.csv', $this->paymentsCsv($this->payments($user, $from, $to)));
         $zip->addFromString('ust-uebersicht.csv', $this->taxSummaryCsv($this->taxSummary($invoices), $from, $to));
 
+        // Rendered once per invoice: it may be in several folders
+        $rendered = [];
+        $invoicePdf = fn (Invoice $invoice) => $rendered[$invoice->id] ??= $this->pdf->render($invoice);
+
         foreach ($invoices as $invoice) {
-            $zip->addFromString('Rechnungen/'.$invoice->fileName(), $this->pdf->render($invoice));
+            $zip->addFromString('Rechnungen/'.$invoice->fileName(), $invoicePdf($invoice));
+        }
+
+        foreach ($this->payments($user, $from, $to) as $payment) {
+            $name = $this->paymentFileName($payment);
+
+            if ($payment->method === PaymentMethod::Cash) {
+                $zip->addFromString("Bar/{$name}_Rechnung.pdf", $invoicePdf($payment->invoice));
+                $zip->addFromString("Bar/{$name}_Zahlungsbestätigung.pdf", $this->receiptPdf->render($payment));
+            } else {
+                $zip->addFromString("Überweisungen/{$name}.pdf", $invoicePdf($payment->invoice));
+            }
         }
 
         $zip->close();
 
         return $path;
+    }
+
+    /**
+     * "2026.11.03_2026-013_Musterfirma GmbH", for one of several payments of the invoice
+     * with "_Teilzahlung 1 von 2 (500,00)": every payment finds its own file.
+     */
+    public function paymentFileName(InvoicePayment $payment): string
+    {
+        $invoice = $payment->invoice;
+        $customer = preg_replace('/[^\pL\pN \-_.&]+/u', '', $invoice->recipient['name'] ?? '');
+        $name = implode('_', array_filter([$payment->paid_at->format('Y.m.d'), $invoice->number, trim($customer)]));
+
+        $all = $invoice->payments->sortBy([['paid_at', 'asc'], ['id', 'asc']])->values();
+        if ($all->count() > 1) {
+            $position = $all->search(fn (InvoicePayment $other) => $other->id === $payment->id) + 1;
+            $name .= "_Teilzahlung {$position} von {$all->count()} (".number_format((float) $payment->amount, 2, ',', '.').')';
+        }
+
+        return $name;
     }
 
     public function fileSuffix(Carbon $from, Carbon $to): string

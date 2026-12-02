@@ -9,7 +9,6 @@
     $cash = $payment->method === \App\Enums\PaymentMethod::Cash;
     $how = match ($payment->method) {
         \App\Enums\PaymentMethod::Cash => 'in bar',
-        \App\Enums\PaymentMethod::Card => 'per Karte',
         default => 'per Überweisung',
     };
     $partial = $openAfter > 0;

@@ -6,14 +6,12 @@ enum PaymentMethod: string
 {
     case Transfer = 'transfer';
     case Cash = 'cash';
-    case Card = 'card';
 
     public function label(): string
     {
         return match ($this) {
             self::Transfer => 'Überweisung',
             self::Cash => 'Bar',
-            self::Card => 'Karte',
         };
     }
 

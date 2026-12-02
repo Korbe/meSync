@@ -121,7 +121,7 @@ const query = computed(() => ({ from: props.from, to: props.to }));
 
                     <p class="mt-4 flex gap-2 text-xs text-gray-500">
                         <InformationCircleIcon class="h-4 w-4 shrink-0" />
-                        Das ZIP enthält rechnungen.csv, zahlungen.csv, ust-uebersicht.csv und alle Rechnungen als PDF. Die Dateien öffnen direkt in Excel.
+                        Das ZIP enthält rechnungen.csv, zahlungen.csv und ust-uebersicht.csv (öffnen direkt in Excel), alle Rechnungen des Zeitraums sowie pro Zahlungseingang die Rechnung mit dem Zahlungsdatum vorne im Namen: in „Überweisungen“, bei Barzahlungen in „Bar“ zusammen mit der Zahlungsbestätigung.
                     </p>
                 </div>
             </section>

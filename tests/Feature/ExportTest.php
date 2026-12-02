@@ -95,6 +95,41 @@ class ExportTest extends TestCase
         $zip->close();
     }
 
+    public function test_payments_are_filed_by_payment_date_for_the_accountant(): void
+    {
+        $user = User::factory()->create();
+        $transfer = $this->invoice($user, '2026-010', '2026-09-28', 100);
+        $transfer->payments()->create(['paid_at' => '2026-10-03', 'amount' => 120, 'method' => 'transfer']);
+
+        // Two partial transfers, the second in the next period
+        $partial = $this->invoice($user, '2026-011', '2026-10-01', 1000);
+        $partial->payments()->create(['paid_at' => '2026-10-20', 'amount' => 500, 'method' => 'transfer']);
+        $partial->payments()->create(['paid_at' => '2026-11-04', 'amount' => 700, 'method' => 'transfer']);
+
+        $cash = $this->invoice($user, '2026-012', '2026-10-08', 50);
+        $cash->payments()->create(['paid_at' => '2026-10-08', 'amount' => 60, 'method' => 'cash']);
+
+        $response = $this->actingAs($user)->get(route('export.zip', ['from' => '2026-10-01', 'to' => '2026-10-31']));
+        $zip = new ZipArchive();
+        $zip->open($response->getFile()->getPathname());
+        $names = collect(range(0, $zip->numFiles - 1))->map(fn ($index) => $zip->getNameIndex($index));
+
+        $this->assertStringStartsWith('%PDF', $zip->getFromName('Überweisungen/2026.10.03_2026-010_Max Muster.pdf'));
+        $this->assertNotFalse($zip->locateName('Überweisungen/2026.10.20_2026-011_Max Muster_Teilzahlung 1 von 2 (500,00).pdf'));
+        // Payment in the next period: in that export
+        $this->assertFalse($names->contains(fn ($name) => str_contains($name, '2026.11.04')));
+
+        $this->assertStringStartsWith('%PDF', $zip->getFromName('Bar/2026.10.08_2026-012_Max Muster_Rechnung.pdf'));
+        $this->assertStringStartsWith('%PDF', $zip->getFromName('Bar/2026.10.08_2026-012_Max Muster_Zahlungsbestätigung.pdf'));
+        $this->assertFalse($names->contains(fn ($name) => str_starts_with($name, 'Überweisungen/') && str_contains($name, '2026-012')));
+
+        // All invoices of the period by invoice date stay as before (2026-010 is from September)
+        $this->assertNotFalse($zip->locateName('Rechnungen/2026-011-Max Muster.pdf'));
+        $this->assertFalse($zip->locateName('Rechnungen/2026-010-Max Muster.pdf'));
+
+        $zip->close();
+    }
+
     public function test_zip_works_with_cancellation_invoices(): void
     {
         $user = User::factory()->create();
