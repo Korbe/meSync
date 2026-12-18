@@ -57,7 +57,8 @@ class User extends Authenticatable implements HasMedia, MustVerifyEmail
         static::deleting(function (User $user) {
             $user->inventoryItems()->with('media')->get()->each->delete();
             $user->invoices()->whereHas('media')->with('media')->get()->each(fn (Invoice $invoice) => $invoice->clearMediaCollection('original'));
-            $user->projects()->with('media')->get()->each->delete();
+            // Frozen PDFs, signatures and signed offers (with their signature requests)
+            $user->offers()->where(fn ($query) => $query->whereHas('media')->orWhereHas('signatureRequests'))->get()->each->delete();
         });
     }
 
@@ -198,11 +199,6 @@ class User extends Authenticatable implements HasMedia, MustVerifyEmail
     public function offers()
     {
         return $this->hasMany(Offer::class);
-    }
-
-    public function projects()
-    {
-        return $this->hasMany(Project::class);
     }
 
     public function monitors()

@@ -38,7 +38,15 @@ Gültig bis {{ $offer->valid_until->format('d.m.Y') }}
 Im Anhang finden Sie außerdem: {{ implode(' und ', $documents) }}.
 
 @endif
+@if (! empty($signUrl))
+Wenn das Angebot für Sie passt, können Sie es direkt online ansehen und digital unterschreiben – auch am Handy:
+
+<x-mail::button :url="$signUrl">Angebot ansehen und annehmen</x-mail::button>
+
+Natürlich können Sie es mir auch unterschrieben zurücksenden oder auf diese E-Mail antworten. Ich freue mich auf die Zusammenarbeit!
+@else
 Wenn das Angebot für Sie passt, senden Sie es mir einfach unterschrieben zurück – oder antworten Sie auf diese E-Mail. Ich freue mich auf die Zusammenarbeit!
+@endif
 
 Beste Grüße<br>
 {{ $signatureName }}@if ($senderName && $senderName !== $signatureName)<br>

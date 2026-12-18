@@ -37,12 +37,6 @@ class Customer extends Model
         'newsletter_opt_out_at',
     ];
 
-    protected static function booted(): void
-    {
-        // Its projects go through the database foreign key; their files only through the models
-        static::deleting(fn (Customer $customer) => $customer->projects()->with('media')->get()->each->delete());
-    }
-
     protected function casts(): array
     {
         return [
@@ -62,6 +56,16 @@ class Customer extends Model
         'display_name',
     ];
 
+    /**
+     * Has a maintenance contract (hosting care: we process his data) but no data processing
+     * agreement signed digitally yet.
+     */
+    public function scopeWithoutDpa(\Illuminate\Database\Eloquent\Builder $query): void
+    {
+        $query->whereHas('maintenanceContracts')
+            ->whereDoesntHave('offers.signatureRequests', fn ($query) => $query->where('includes_dpa', true)->whereIn('decision', ['accepted', 'confirmed']));
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
@@ -80,11 +84,6 @@ class Customer extends Model
     public function offers(): HasMany
     {
         return $this->hasMany(Offer::class);
-    }
-
-    public function projects(): HasMany
-    {
-        return $this->hasMany(Project::class);
     }
 
     /**

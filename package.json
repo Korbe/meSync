@@ -30,6 +30,7 @@
         "fast-deep-equal": "^3.1.3",
         "flatpickr": "^4.6.13",
         "moment": "^2.30.1",
+        "signature_pad": "^5.1.9",
         "sortablejs": "^1.15.7",
         "vue": "^3.5.44",
         "vue-flatpickr-component": "^12.0.0"

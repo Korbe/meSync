@@ -13,6 +13,8 @@ const props = defineProps({
     label: { type: String, default: 'Rechnung' },
     action: { type: String, required: true },     // send route
     mail: { type: Object, required: true },       // to, subject, replyTo, demo
+    title: { type: String, default: null },       // instead of "<label> <number> per E-Mail senden"
+    note: { type: String, default: null },        // instead of the attachment hints
 });
 
 const emit = defineEmits(['close']);
@@ -47,7 +49,7 @@ const send = () => form.post(props.action, {
                     <EnvelopeIcon class="h-6 w-6" />
                 </div>
                 <div>
-                    <h3 class="font-display text-lg font-semibold text-gray-900 dark:text-white">{{ label }} {{ document.number }} per E-Mail senden</h3>
+                    <h3 class="font-display text-lg font-semibold text-gray-900 dark:text-white">{{ title || `${label} ${document.number} per E-Mail senden` }}</h3>
                     <p v-if="document.sent_at" class="text-xs text-gray-500">Zuletzt verschickt am {{ formatDateTime(document.sent_at) }}<template v-if="document.sent_to"> an {{ document.sent_to }}</template></p>
                 </div>
             </div>
@@ -67,9 +69,12 @@ const send = () => form.post(props.action, {
             </div>
 
             <ul class="mt-5 space-y-1.5 rounded-xl bg-gray-50 p-4 text-sm text-gray-600 dark:bg-white/[0.03] dark:text-gray-400">
+                <li v-if="note" class="flex gap-2"><InformationCircleIcon class="mt-0.5 h-4 w-4 shrink-0" />{{ note }}</li>
+                <template v-else>
                 <li class="flex gap-2"><PaperClipIcon class="mt-0.5 h-4 w-4 shrink-0" />{{ label === 'Rechnung' ? 'Die Rechnung' : 'Das ' + label }} hängt als PDF an – genau wie beim Download.</li>
                 <li v-if="mail.attachments?.length" class="flex gap-2"><PaperClipIcon class="mt-0.5 h-4 w-4 shrink-0" />Außerdem im Anhang: {{ mail.attachments.join(' und ') }} (aus dem Profil).</li>
                 <li v-else-if="label === 'Angebot'" class="flex gap-2"><PaperClipIcon class="mt-0.5 h-4 w-4 shrink-0" />Keine AGB oder Datenschutzerklärung hinterlegt – im Profil als PDF hochladen, dann gehen sie mit.</li>
+                </template>
                 <li class="flex gap-2"><InformationCircleIcon class="mt-0.5 h-4 w-4 shrink-0" />
                     <span>Die Mail sagt dem Kunden, dass sie automatisch erstellt wurde. Antworten gehen an <strong class="text-gray-900 dark:text-gray-100">{{ mail.replyTo || '– (im Profil hinterlegen)' }}</strong>.</span>
                 </li>

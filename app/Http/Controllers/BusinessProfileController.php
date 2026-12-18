@@ -2,9 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\BusinessProfile;
+use App\Models\Offer;
+use App\Services\OfferSigning;
 use App\Support\InvoiceColors;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 class BusinessProfileController extends Controller
 {
@@ -50,5 +54,47 @@ class BusinessProfileController extends Controller
         $request->user()->businessProfile()->updateOrCreate([], $validated);
 
         return back()->with('success', 'Rechnungsdaten wurden gespeichert.');
+    }
+
+    /**
+     * Data processing agreement (AVV): signed along with the first offer of a customer. Empty
+     * text = the standard text.
+     */
+    public function updateDpa(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'dpa_enabled' => 'boolean',
+            'dpa_template' => 'nullable|string|max:100000',
+        ]);
+
+        $template = trim((string) ($validated['dpa_template'] ?? ''));
+
+        $request->user()->businessProfile()->updateOrCreate([], [
+            'dpa_enabled' => $request->boolean('dpa_enabled'),
+            // Unchanged standard text stays "standard": later improvements reach it
+            'dpa_template' => $template === '' || $template === trim(BusinessProfile::defaultDpaTemplate()) ? null : $template,
+        ]);
+
+        return back()->with('success', 'Auftragsverarbeitungsvertrag wurde gespeichert.');
+    }
+
+    /**
+     * The DPA as the customer gets it, with sample customer data.
+     */
+    public function previewDpa(Request $request, OfferSigning $signing): Response
+    {
+        $offer = new Offer([
+            'number' => 'A-'.today()->year.'-000',
+            'offer_date' => today(),
+            'recipient' => ['name' => 'Musterfirma GmbH', 'street' => 'Hauptplatz 1', 'zip' => '9500', 'city' => 'Villach', 'email' => 'office@musterfirma.at'],
+            'issuer' => $request->user()->businessProfile?->toIssuer() ?? [],
+        ]);
+        $offer->setRelation('user', $request->user()->load('businessProfile'));
+        $offer->setRelation('customer', null);
+
+        return response($signing->dpaPdf($offer), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="Auftragsverarbeitungsvertrag-Vorschau.pdf"',
+        ]);
     }
 }

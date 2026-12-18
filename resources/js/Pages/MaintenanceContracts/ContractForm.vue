@@ -14,7 +14,7 @@ const props = defineProps({
     customers: { type: Array, required: true },
     types: { type: Array, required: true },
     customerId: { type: Number, default: null },
-    prefill: { type: Object, default: null },   // from a project: customer, type, name, url, start
+    prefill: { type: Object, default: null },
 });
 
 const typeIcons = { website: GlobeAltIcon, webapp: CommandLineIcon };
@@ -32,7 +32,6 @@ const nextAnniversary = (start) => {
 
 const form = useForm({
     customer_id: props.contract?.customer_id ?? props.prefill?.customer_id ?? props.customerId ?? '',
-    project_id: props.contract?.project_id ?? props.prefill?.project_id ?? null,
     type: props.contract?.type ?? props.prefill?.type ?? 'website',
     name: props.contract?.name ?? props.prefill?.name ?? '',
     url: props.contract?.url ?? props.prefill?.url ?? '',

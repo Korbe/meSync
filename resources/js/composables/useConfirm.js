@@ -8,6 +8,8 @@ export const confirmState = reactive({
     confirmText: 'Bestätigen',
     cancelText: 'Abbrechen',
     variant: 'primary',   // primary | danger
+    checkbox: null,       // optional label of a checkbox, its value in confirmState.checked
+    checked: false,
     resolve: null,
 });
 
@@ -26,6 +28,8 @@ export const confirm = (options) => new Promise((resolve) => {
         confirmText: 'Bestätigen',
         cancelText: 'Abbrechen',
         variant: 'primary',
+        checkbox: null,
+        checked: false,
         ...options,
         show: true,
         resolve,

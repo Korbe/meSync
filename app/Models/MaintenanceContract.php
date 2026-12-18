@@ -28,7 +28,6 @@ class MaintenanceContract extends Model
      */
     protected $fillable = [
         'customer_id',
-        'project_id',
         'type',
         'name',
         'url',
@@ -71,11 +70,6 @@ class MaintenanceContract extends Model
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class);
-    }
-
-    public function project(): BelongsTo
-    {
-        return $this->belongsTo(Project::class);
     }
 
     /**
@@ -129,12 +123,32 @@ class MaintenanceContract extends Model
     }
 
     /**
-     * Go-live: the contract starts and its first year is due right away (own invoice,
-     * separate from the project invoice of the offer).
+     * Go-live: the contract starts. Was the first year billed with the project invoice, it
+     * counts as paid from today on and the next invoice is due in a year; otherwise the first
+     * year is due right away.
+     *
+     * @return bool  first year already paid
      */
-    public function start(Carbon $date): void
+    public function start(Carbon $date): bool
     {
-        $this->update(['start_date' => $date, 'next_invoice_date' => $date]);
+        return DB::transaction(function () use ($date) {
+            $this->update(['start_date' => $date, 'next_invoice_date' => $date]);
+
+            $prepaid = $this->prepaid_invoice_id ? Invoice::find($this->prepaid_invoice_id) : null;
+
+            if (! $prepaid || $prepaid->cancellation()->exists() || $this->invoices()->exists()) {
+                return false;
+            }
+
+            $this->markInvoiced($prepaid->invoice_date, $prepaid->number)->update(['invoice_id' => $prepaid->id]);
+
+            return true;
+        });
+    }
+
+    public function prepaidInvoice(): BelongsTo
+    {
+        return $this->belongsTo(Invoice::class, 'prepaid_invoice_id');
     }
 
 

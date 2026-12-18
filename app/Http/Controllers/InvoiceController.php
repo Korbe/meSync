@@ -94,7 +94,6 @@ class InvoiceController extends Controller
 
         $invoice = [
             'customer_id' => $request->integer('customer') ?: null,
-            'project_id' => null,
             'maintenance_contract_id' => null,
             'number' => Invoice::nextNumberFor($user, $today->year),
             'invoice_date' => $today->toDateString(),
@@ -118,7 +117,6 @@ class InvoiceController extends Controller
             $periodEnd = $contract->next_invoice_date->copy()->addYear()->subDay();
 
             $invoice['customer_id'] = $contract->customer_id;
-            $invoice['project_id'] = $contract->project_id;
             $invoice['maintenance_contract_id'] = $contract->id;
             $invoice['items'] = [[
                 'description' => "{$contract->type_label} Wartung & Betreuung – {$contract->name}\n"
@@ -130,27 +128,15 @@ class InvoiceController extends Controller
         }
 
         // Prefill from an accepted offer: the project plus the first year of maintenance.
-        // Saving creates the maintenance contract, which then waits for the go-live.
+        // Saving creates the maintenance contract, which then waits for the go-live; the first
+        // 12 months count as paid from then on.
         if ($offerId = $request->integer('offer')) {
-            $offer = $user->offers()->with(['items', 'project'])->whereNotNull('accepted_at')->whereNull('invoice_id')->findOrFail($offerId);
-
-            // Billed on completion: not before the implementation is finished
-            if ($offer->billsOnCompletion() && $offer->project && $offer->project->completed_at === null) {
-                return to_route('projects.show', $offer->project)->with('error', 'Erst die Umsetzung abschließen, dann die Projektrechnung erstellen.');
-            }
+            $offer = $user->offers()->with('items')->whereNotNull('accepted_at')->whereNull('invoice_id')->findOrFail($offerId);
 
             $invoice['customer_id'] = $offer->customer_id;
-            $invoice['project_id'] = $offer->project_id;
             $invoice['offer_id'] = $offer->id;
             $invoice['tax_rate'] = $offer->tax_rate;
             $invoice['items'] = $offer->toInvoiceItems();
-        }
-
-        // Further invoice for a project (e.g. extra work)
-        if ($projectId = $request->integer('project')) {
-            $project = $user->projects()->findOrFail($projectId);
-            $invoice['customer_id'] = $project->customer_id;
-            $invoice['project_id'] = $project->id;
         }
 
         // Prefill from stopwatch runs (one item per run)
@@ -172,7 +158,6 @@ class InvoiceController extends Controller
             'invoice' => $invoice,
             'contract' => isset($contract) ? $contract->only(['id', 'name', 'next_invoice_date']) : null,
             'offer' => isset($offer) ? $offer->only(['id', 'number', 'title']) : null,
-            'project' => ($projectId = $invoice['project_id']) ? $user->projects()->find($projectId)?->only(['id', 'name']) : null,
             // Opens the send dialog once the invoice is saved (e.g. right after the go-live)
             'sendAfterSave' => $request->boolean('send'),
         ]);
@@ -186,7 +171,6 @@ class InvoiceController extends Controller
             $invoice = $user->invoices()->create([
                 ...$this->invoiceAttributes($request),
                 'maintenance_contract_id' => $request->validated('maintenance_contract_id'),
-                'project_id' => $request->validated('project_id'),
             ]);
 
             $this->syncItems($invoice, $request->validated('items'));
@@ -270,7 +254,7 @@ class InvoiceController extends Controller
         $cancellation = DB::transaction(function () use ($invoice) {
             // A cancelled maintenance invoice has to be billed again: roll the contract back
             if ($this->undoesContractBilling($invoice)) {
-                $invoice->maintenanceContract->undoInvoice($invoice->maintenanceInvoice);
+                $invoice->maintenanceInvoice->contract->undoInvoice($invoice->maintenanceInvoice);
             }
             $this->dropPendingContract($invoice);
 
@@ -313,7 +297,7 @@ class InvoiceController extends Controller
         DB::transaction(function () use ($invoice) {
             // If this invoice was the latest billing of a maintenance contract, roll the contract back
             if ($this->undoesContractBilling($invoice)) {
-                $invoice->maintenanceContract->undoInvoice($invoice->maintenanceInvoice);
+                $invoice->maintenanceInvoice->contract->undoInvoice($invoice->maintenanceInvoice);
             }
             $this->dropPendingContract($invoice);
 
@@ -445,13 +429,17 @@ class InvoiceController extends Controller
         }
     }
 
+    /**
+     * The invoice is the latest billing of a maintenance contract: its own yearly invoice, or the
+     * project invoice of the offer that paid the first year.
+     */
     private function undoesContractBilling(Invoice $invoice): bool
     {
         $billing = $invoice->maintenanceInvoice;
 
         return $billing !== null
-            && $invoice->maintenanceContract !== null
-            && $invoice->maintenanceContract->invoices()->first()?->is($billing);
+            && $billing->contract !== null
+            && $billing->contract->invoices()->first()?->is($billing);
     }
 
     /**

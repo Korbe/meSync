@@ -10,6 +10,7 @@ import UpdatePasswordForm from '@/Pages/Profile/Partials/UpdatePasswordForm.vue'
 import UpdateProfileInformationForm from '@/Pages/Profile/Partials/UpdateProfileInformationForm.vue';
 import UpdateImageForm from '@/Pages/Profile/Partials/UpdateImageForm.vue';
 import UpdateDocumentsForm from '@/Pages/Profile/Partials/UpdateDocumentsForm.vue';
+import UpdateDpaForm from '@/Pages/Profile/Partials/UpdateDpaForm.vue';
 import UpdateBusinessProfileForm from '@/Pages/Profile/Partials/UpdateBusinessProfileForm.vue';
 
 defineProps({
@@ -96,6 +97,8 @@ const memberSince = computed(() => new Date(user.value.created_at).toLocaleDateS
                 remove-message="Die Unterschrift wird gelöscht. Angebote zeigen dann wieder nur die leere Linie." />
 
             <UpdateDocumentsForm :documents="$page.props.documents" />
+
+            <UpdateDpaForm :dpa="$page.props.dpa" />
 
             <TwoFactorAuthenticationForm
                 v-if="$page.props.jetstream.canManageTwoFactorAuthentication"

@@ -14,12 +14,15 @@ const props = defineProps({
     interest: String,
     notify: String,   // email notifications: yes | no
     missingInterestCount: Number,
+    dpa: String,              // missing: maintenance customers without data processing agreement
+    missingDpaCount: Number,
     interests: Array,
 });
 
 const search = ref(props.search ?? '');
 const interest = ref(props.interest ?? null);
 const notify = ref(props.notify ?? null);
+const dpa = ref(props.dpa ?? null);
 
 const interestLabel = (value) => props.interests.find(i => i.value === value)?.label ?? value;
 
@@ -28,6 +31,7 @@ const reload = () => {
     if (search.value) query.search = search.value;
     if (interest.value) query.interest = interest.value;
     if (notify.value) query.notify = notify.value;
+    if (dpa.value) query.dpa = dpa.value;
 
     router.get(route('customers.index'), query, {
         preserveState: true,
@@ -47,6 +51,11 @@ watch(search, () => {
 
 const filterBy = (value) => {
     interest.value = interest.value === value ? null : value;
+    reload();
+};
+
+const filterDpa = () => {
+    dpa.value = dpa.value ? null : 'missing';
     reload();
 };
 
@@ -101,6 +110,13 @@ const show = (customer) => router.visit(route('customers.show', customer.id));
                 @click="filterBy('none')">
                 <ExclamationTriangleIcon class="h-3.5 w-3.5" />
                 Interesse fehlt ({{ missingInterestCount }})
+            </button>
+            <button v-if="missingDpaCount || dpa" type="button" title="Kunden mit Wartungsvertrag ohne digital unterschriebenen Auftragsverarbeitungsvertrag"
+                class="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset transition"
+                :class="dpa ? 'bg-amber-500 text-white ring-amber-500' : 'text-amber-700 ring-amber-500/40 hover:ring-amber-500 dark:text-amber-300'"
+                @click="filterDpa">
+                <ExclamationTriangleIcon class="h-3.5 w-3.5" />
+                AVV fehlt ({{ missingDpaCount }})
             </button>
             <span class="mx-1 hidden h-4 w-px bg-gray-200 sm:block dark:bg-white/10"></span>
             <button v-for="option in [{ value: 'yes', label: 'Erhält Benachrichtigungen' }, { value: 'no', label: 'Abgemeldet' }]" :key="option.value" type="button"

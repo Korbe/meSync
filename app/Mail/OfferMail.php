@@ -37,6 +37,8 @@ class OfferMail extends Mailable
             with: [
                 ...$this->businessViewData(),
                 'offer' => $this->offer,
+                // Link to accept digitally (the QR code on the PDF leads there too)
+                'signUrl' => $this->offer->accepted_at === null ? $this->offer->ensureSignatureRequest()?->url() : null,
                 'documents' => array_values(array_intersect_key(User::DOCUMENTS, $this->offer->user->documents())),
             ],
         );

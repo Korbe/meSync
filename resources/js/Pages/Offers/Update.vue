@@ -6,9 +6,10 @@ import Layout from '@/Layouts/Layout.vue';
 import VButton from '@/components/VButton.vue';
 import OfferForm from './OfferForm.vue';
 import OfferStatusBadge from './OfferStatusBadge.vue';
+import OfferSigningPanel from './OfferSigningPanel.vue';
 import ContractStatusBadge from '@/Pages/MaintenanceContracts/StatusBadge.vue';
 import SendInvoiceModal from '@/Pages/Invoices/SendInvoiceModal.vue';
-import { confirm } from '@/composables/useConfirm';
+import { confirm, confirmState } from '@/composables/useConfirm';
 import { formatDate, formatDateTime, formatMoney } from '@/utils/format';
 
 const props = defineProps({
@@ -16,8 +17,9 @@ const props = defineProps({
     mail: Object,
     locked: Boolean,
     canReopen: Boolean,
+    signing: Object,
+    confirmMail: Object,
     customers: Array,
-    projects: Array,
     catalog: Array,
     types: Array,
     packages: Array,
@@ -30,9 +32,8 @@ const props = defineProps({
 
 const sending = ref(false);
 
-// Accepted, project still being worked on: the invoice comes after the implementation
-const inImplementation = computed(() => !!props.offer.accepted_at && !props.offer.invoice && props.offer.payment_terms === 'on_completion'
-    && !!props.offer.project && !props.offer.project.completed_at);
+// Accepted, billed on completion: the invoice comes after the implementation
+const inImplementation = computed(() => !!props.offer.accepted_at && !props.offer.invoice && props.offer.payment_terms === 'on_completion');
 
 const post = (name) => router.post(route(name, props.offer.id), {}, { preserveScroll: true });
 
@@ -56,6 +57,20 @@ const reopen = async () => {
     if (await confirm({ title: 'Entscheidung zurücksetzen?', message: 'Das Angebot ist danach wieder offen.', confirmText: 'Zurücksetzen' })) post('offers.reopen');
 };
 
+// A revised version of an offer the customer has: the old link / QR code should stop working
+const duplicate = async () => {
+    const undecided = props.offer.sent_at && !props.offer.accepted_at && !props.offer.declined_at && !props.offer.withdrawn_at;
+    if (!undecided) return router.post(route('offers.duplicate', props.offer.id), {}, { preserveScroll: true });
+
+    if (await confirm({
+        title: 'Kopie erstellen?',
+        message: 'Die Kopie bekommt eine neue Nummer und lässt sich bearbeiten.',
+        checkbox: `Angebot ${props.offer.number} zurückziehen – Link und QR-Code darauf funktionieren dann nicht mehr`,
+        checked: true,
+        confirmText: 'Kopie erstellen',
+    })) router.post(route('offers.duplicate', props.offer.id), { withdraw: confirmState.checked });
+};
+
 const remove = async () => {
     const message = props.offer.maintenance_contract
         ? 'Der Wartungsvertrag und eine eventuelle Rechnung bleiben erhalten.'
@@ -76,7 +91,7 @@ const remove = async () => {
             <VButton variant="secondary" @click="sending = true">
                 <span class="inline-flex items-center"><EnvelopeIcon class="mr-2 h-5 w-5" />Per E-Mail senden</span>
             </VButton>
-            <VButton variant="secondary" @click="post('offers.duplicate')">
+            <VButton variant="secondary" @click="duplicate">
                 <span class="inline-flex items-center"><DocumentDuplicateIcon class="mr-2 h-5 w-5" />Kopie erstellen</span>
             </VButton>
             <VButton variant="secondary" icon="TrashIcon" @click="remove">Löschen</VButton>
@@ -85,18 +100,16 @@ const remove = async () => {
         <!-- Status + decision -->
         <section class="card mb-6 flex flex-wrap items-center gap-3 p-4">
             <OfferStatusBadge :status="offer.status" :sent-to="offer.sent_to" />
-            <Link v-if="offer.project" :href="route('projects.show', offer.project.id)" class="rounded-full bg-primary-500/10 px-2.5 py-0.5 text-xs font-medium text-primary-700 ring-1 ring-inset ring-primary-500/25 hover:bg-primary-500/20 dark:text-primary-300">
-                Projekt: {{ offer.project.name }}
-            </Link>
             <span class="text-sm text-gray-600 dark:text-gray-400">
                 <template v-if="offer.status === 'accepted'">Angenommen am <strong>{{ formatDate(offer.accepted_at) }}</strong></template>
                 <template v-else-if="offer.status === 'declined'">Abgelehnt am <strong>{{ formatDate(offer.declined_at) }}</strong></template>
+                <template v-else-if="offer.status === 'withdrawn'">Zurückgezogen am <strong>{{ formatDate(offer.withdrawn_at) }}</strong></template>
                 <template v-else-if="offer.status === 'expired'">Abgelaufen am {{ formatDate(offer.valid_until) }} – nimmt der Kunde trotzdem an, kannst du es weiterhin als angenommen markieren.</template>
                 <template v-else>{{ formatMoney(offer.total) }} brutto · gültig bis {{ formatDate(offer.valid_until) }}</template>
             </span>
 
             <div class="ml-auto flex flex-wrap gap-2">
-                <template v-if="!offer.accepted_at && !offer.declined_at">
+                <template v-if="!offer.accepted_at && !offer.declined_at && !offer.withdrawn_at">
                     <VButton v-if="!offer.sent_at" variant="secondary" @click="markSent">
                         <span class="inline-flex items-center"><HandRaisedIcon class="mr-2 h-5 w-5" />Als übergeben markieren</span>
                     </VButton>
@@ -114,14 +127,14 @@ const remove = async () => {
             </div>
         </section>
 
+        <OfferSigningPanel :offer="offer" :signing="signing" :confirm-mail="confirmMail" />
+
         <!-- Accepted: what came out of it -->
         <div v-if="inImplementation" class="mb-6 rounded-xl bg-primary-500/[0.06] px-4 py-3 text-sm text-gray-700 ring-1 ring-primary-500/25 dark:text-gray-300">
-            Verrechnet wird bei Fertigstellung. Nächster Schritt: <strong>das Projekt umsetzen</strong>. Sobald die Arbeit fertig ist, im
-            <Link :href="route('projects.show', offer.project.id)" class="font-semibold underline">Projekt</Link>
-            „Umsetzung abschließen“ – dann kommt die Projektrechnung.
+            Verrechnet wird bei Fertigstellung. Sobald die Arbeit fertig ist: <strong>Rechnung erstellen</strong> – Projekt plus die ersten 12 Monate Wartung.
         </div>
         <div v-else-if="offer.accepted_at && !offer.invoice" class="mb-6 rounded-xl bg-primary-500/[0.06] px-4 py-3 text-sm text-gray-700 ring-1 ring-primary-500/25 dark:text-gray-300">
-            Nächster Schritt: <strong>Rechnung erstellen</strong> für das Projekt. Der Wartungsvertrag wird dabei angelegt und wartet auf den Go-Live – beim Start kommt die Wartungsrechnung.
+            Nächster Schritt: <strong>Rechnung erstellen</strong> – Projekt plus die ersten 12 Monate Wartung. Der Wartungsvertrag wird dabei angelegt und startet mit dem Go-Live, die nächste Wartungsrechnung kommt ein Jahr danach.
         </div>
         <div v-if="offer.maintenance_contract || offer.invoice" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl bg-primary-500/[0.06] px-4 py-3 text-sm text-gray-700 ring-1 ring-primary-500/25 dark:text-gray-300">
             <span v-if="offer.maintenance_contract" class="inline-flex flex-wrap items-center gap-1.5">
@@ -133,7 +146,7 @@ const remove = async () => {
                 <DocumentTextIcon class="h-4 w-4 text-primary-500" />Verrechnet mit Rechnung
                 <Link :href="route('invoices.edit', offer.invoice.id)" class="font-mono font-semibold underline">{{ offer.invoice.number }}</Link>
             </span>
-            <span v-if="offer.maintenance_contract?.status === 'pending'" class="text-gray-500">Sobald die Seite live ist: Vertrag starten, dann geht die Wartungsrechnung raus.</span>
+            <span v-if="offer.maintenance_contract?.status === 'pending'" class="text-gray-500">Sobald die Seite live ist: Vertrag starten{{ offer.maintenance_contract.prepaid_invoice_id ? ' – die ersten 12 Monate sind schon verrechnet.' : ', dann geht die Wartungsrechnung raus.' }}</span>
         </div>
 
         <!-- Sent -->
@@ -146,7 +159,7 @@ const remove = async () => {
             </span>
         </div>
 
-        <OfferForm :offer="offer" :customers="customers" :projects="projects" :catalog="catalog" :types="types" :packages="packages" :features="features"
+        <OfferForm :offer="offer" :customers="customers" :catalog="catalog" :types="types" :packages="packages" :features="features"
             :integrations="integrations" :contentDelivery="contentDelivery" :paymentTerms="paymentTerms" :hints="hints"
             :readonly="locked" is-edit />
 

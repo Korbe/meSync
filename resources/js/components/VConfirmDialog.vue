@@ -20,6 +20,10 @@ import { confirmState, settleConfirm } from '@/composables/useConfirm';
                 <div class="min-w-0 pt-1">
                     <h3 class="font-display text-lg font-semibold tracking-tight text-gray-900 dark:text-white">{{ confirmState.title }}</h3>
                     <p v-if="confirmState.message" class="mt-2 text-sm text-gray-600 dark:text-gray-400">{{ confirmState.message }}</p>
+                    <label v-if="confirmState.checkbox" class="mt-4 flex cursor-pointer items-start gap-2.5 text-sm text-gray-700 dark:text-gray-300">
+                        <input v-model="confirmState.checked" type="checkbox" class="mt-0.5 rounded border-gray-300 text-primary-500 focus:ring-primary-500 dark:border-white/20 dark:bg-white/5">
+                        <span>{{ confirmState.checkbox }}</span>
+                    </label>
                 </div>
             </div>
         </div>

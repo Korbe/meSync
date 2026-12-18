@@ -33,12 +33,15 @@ class BusinessProfile extends Model
         'payment_terms_days',
         'default_tax_rate',
         'invoice_color',
+        'dpa_enabled',
+        'dpa_template',
     ];
 
     protected function casts(): array
     {
         return [
             'payment_terms_days' => 'integer',
+            'dpa_enabled' => 'boolean',
             'default_tax_rate' => 'decimal:2',
         ];
     }
@@ -59,6 +62,20 @@ class BusinessProfile extends Model
     public function displayName(): ?string
     {
         return $this->brand_name ?: $this->name;
+    }
+
+    /**
+     * Text of the data processing agreement (Markdown with placeholders): the own one from the
+     * profile, else the standard text.
+     */
+    public function dpaTemplate(): string
+    {
+        return filled($this->dpa_template) ? $this->dpa_template : self::defaultDpaTemplate();
+    }
+
+    public static function defaultDpaTemplate(): string
+    {
+        return file_get_contents(resource_path('dpa/default.md'));
     }
 
     public function toIssuer(): array

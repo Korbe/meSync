@@ -19,7 +19,6 @@ const props = defineProps({
     profileComplete: { type: Boolean, default: true },
     contract: { type: Object, default: null },
     offer: { type: Object, default: null },
-    project: { type: Object, default: null },
     sendAfterSave: { type: Boolean, default: false },
     isEdit: { type: Boolean, default: false },
     readonly: { type: Boolean, default: false },
@@ -34,7 +33,6 @@ const parseNumber = (value) => Number(String(value ?? '').replace(',', '.')) || 
 const form = useForm({
     customer_id: props.invoice.customer_id ?? '',
     maintenance_contract_id: props.invoice.maintenance_contract_id ?? null,
-    project_id: props.invoice.project_id ?? null,
     number: props.invoice.number ?? '',
     invoice_date: props.invoice.invoice_date ?? '',
     due_date: props.invoice.due_date ?? '',
@@ -225,16 +223,11 @@ const submit = () => {
             </span>
         </div>
 
-        <div v-if="project && !isEdit && !offer && !contract" class="flex items-start gap-3 rounded-xl bg-primary-500/10 px-4 py-3 text-sm text-primary-800 ring-1 ring-primary-500/30 dark:text-primary-200">
-            <WrenchScrewdriverIcon class="mt-0.5 h-5 w-5 shrink-0" />
-            <span>Rechnung zum Projekt <strong>{{ project.name }}</strong>.</span>
-        </div>
-
         <div v-if="offer && !isEdit" class="flex items-start gap-3 rounded-xl bg-primary-500/10 px-4 py-3 text-sm text-primary-800 ring-1 ring-primary-500/30 dark:text-primary-200">
             <WrenchScrewdriverIcon class="mt-0.5 h-5 w-5 shrink-0" />
             <span>
                 Projektrechnung für Angebot <strong>{{ offer.number }}</strong> – {{ offer.title }}.
-                Beim Speichern wird der Wartungsvertrag angelegt. Er wartet auf den Go-Live – beim Start kommt die eigene Wartungsrechnung.
+                Projekt und die ersten 12 Monate Wartung in einer Rechnung. Beim Speichern wird der Wartungsvertrag angelegt – ab dem Go-Live gelten die 12 Monate als bezahlt, die nächste Wartungsrechnung kommt ein Jahr später.
             </span>
         </div>
 

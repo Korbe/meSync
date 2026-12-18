@@ -73,12 +73,6 @@
               </Link>
             </li>
             <li>
-              <Link :href="route('projects.index')" class="nav-link" :class="isActive('/projects') && 'nav-link-active'">
-                <FolderIcon class="nav-icon" />
-                <span class="nav-label">Projekte</span>
-              </Link>
-            </li>
-            <li>
               <Link :href="route('contracts.index')" class="nav-link" :class="isActive('/contracts') && 'nav-link-active'">
                 <span class="relative">
                   <WrenchScrewdriverIcon class="nav-icon" />

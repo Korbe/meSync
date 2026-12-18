@@ -21,8 +21,9 @@ use App\Http\Controllers\MaintenanceContractController;
 use App\Http\Controllers\MaintenanceInvoiceController;
 use App\Http\Controllers\MonitoringController;
 use App\Http\Controllers\OfferController;
+use App\Http\Controllers\OfferSignatureController;
+use App\Http\Controllers\SignController;
 use App\Http\Controllers\ProfileDocumentController;
-use App\Http\Controllers\ProjectController;
 use App\Http\Controllers\ProfileLogoController;
 use App\Http\Controllers\ProfileSignatureController;
 use App\Http\Controllers\RecurringExpenseController;
@@ -34,6 +35,16 @@ Route::redirect('/', '/dashboard');
 // Link to unsubscribe in every newsletter: signed, without login
 Route::get('/newsletter/unsubscribe/{customer}', [NewsletterUnsubscribeController::class, 'show'])->middleware(['signed', 'throttle:30,1'])->name('newsletter.unsubscribe');
 Route::post('/newsletter/unsubscribe/{customer}', [NewsletterUnsubscribeController::class, 'store'])->middleware(['signed', 'throttle:30,1'])->name('newsletter.unsubscribe.store');
+
+// Digital signature of an offer (QR code / link on the PDF), without login: the token is the key
+Route::where(['token' => '[A-Za-z0-9]{24}'])->group(function () {
+    Route::get('/a/{token}', [SignController::class, 'show'])->middleware('throttle:60,1')->name('sign.show');
+    Route::post('/a/{token}', [SignController::class, 'store'])->middleware('throttle:10,1')->name('sign.store');
+    Route::get('/a/{token}/{document}', [SignController::class, 'document'])
+        ->whereIn('document', ['angebot', 'agb', 'datenschutz', 'avv', 'unterschrieben'])
+        ->middleware('throttle:60,1')
+        ->name('sign.document');
+});
 
 // One-click login with the demo user
 Route::post('/demo-login', DemoLoginController::class)->middleware(['guest', 'throttle:10,1'])->name('demo.login');
@@ -56,6 +67,8 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified',
     Route::post('/user/profile/signature', [ProfileSignatureController::class, 'store'])->name('profile.signature.store');
     Route::delete('/user/profile/signature', [ProfileSignatureController::class, 'destroy'])->name('profile.signature.destroy');
     Route::put('/user/business-profile', [BusinessProfileController::class, 'update'])->name('business-profile.update');
+    Route::put('/user/dpa', [BusinessProfileController::class, 'updateDpa'])->name('business-profile.dpa.update');
+    Route::get('/user/dpa/preview', [BusinessProfileController::class, 'previewDpa'])->name('business-profile.dpa.preview');
 
     Route::get('/address-search', AddressSearchController::class)->middleware('throttle:60,1')->name('address.search');
     Route::get('/customers/{customer}/vcard', [CustomerController::class, 'vcard'])->name('customers.vcard');
@@ -97,17 +110,6 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified',
     Route::post('/invoices/{invoice}/payments/{payment}/receipt', [InvoicePaymentController::class, 'sendReceipt'])->name('invoices.payments.receipt.send');
     Route::resource('invoices', InvoiceController::class)->except('show');
 
-    Route::post('/projects/{project}/attach', [ProjectController::class, 'attach'])->name('projects.attach');
-    Route::delete('/projects/{project}/attach/{type}/{id}', [ProjectController::class, 'detach'])->name('projects.detach');
-    Route::post('/projects/{project}/order', [ProjectController::class, 'order'])->name('projects.order');
-    Route::delete('/projects/{project}/order', [ProjectController::class, 'unorder'])->name('projects.unorder');
-    Route::post('/projects/{project}/complete', [ProjectController::class, 'complete'])->name('projects.complete');
-    Route::delete('/projects/{project}/complete', [ProjectController::class, 'reopen'])->name('projects.reopen');
-    Route::post('/projects/{project}/files', [ProjectController::class, 'storeFiles'])->name('projects.files.store');
-    Route::get('/projects/{project}/files/{media}', [ProjectController::class, 'showFile'])->name('projects.files.show');
-    Route::delete('/projects/{project}/files/{media}', [ProjectController::class, 'destroyFile'])->name('projects.files.destroy');
-    Route::post('/projects/{project}/offer-documents', [ProjectController::class, 'storeOfferDocument'])->name('projects.offer-documents.store');
-    Route::resource('projects', ProjectController::class);
 
     Route::get('/offers/{offer}/pdf', [OfferController::class, 'download'])->name('offers.download');
     Route::post('/offers/{offer}/send', [OfferController::class, 'send'])->name('offers.send');
@@ -116,6 +118,15 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified',
     Route::post('/offers/{offer}/decline', [OfferController::class, 'decline'])->name('offers.decline');
     Route::post('/offers/{offer}/reopen', [OfferController::class, 'reopen'])->name('offers.reopen');
     Route::post('/offers/{offer}/duplicate', [OfferController::class, 'duplicate'])->name('offers.duplicate');
+    Route::post('/offers/{offer}/signature', [OfferSignatureController::class, 'store'])->name('offers.signature.store');
+    Route::post('/offers/{offer}/signature/send', [OfferSignatureController::class, 'send'])->name('offers.signature.send');
+    Route::get('/offers/{offer}/signature/qr', [OfferSignatureController::class, 'qr'])->name('offers.signature.qr');
+    Route::get('/offers/{offer}/signed', [OfferSignatureController::class, 'signed'])->name('offers.signed');
+    Route::post('/offers/{offer}/withdraw', [OfferSignatureController::class, 'withdraw'])->name('offers.withdraw');
+    Route::patch('/offers/{offer}/renew-dpa', [OfferSignatureController::class, 'renewDpa'])->name('offers.renew-dpa');
+    Route::get('/offers/{offer}/paper', [OfferSignatureController::class, 'showPaper'])->name('offers.paper.show');
+    Route::post('/offers/{offer}/paper', [OfferSignatureController::class, 'storePaper'])->name('offers.paper.store');
+    Route::delete('/offers/{offer}/paper', [OfferSignatureController::class, 'destroyPaper'])->name('offers.paper.destroy');
     Route::resource('offers', OfferController::class)->except('show');
 
     Route::get('/export', [ExportController::class, 'index'])->name('export.index');

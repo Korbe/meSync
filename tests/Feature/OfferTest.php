@@ -178,18 +178,23 @@ class OfferTest extends TestCase
         Queue::assertPushed(SendOfferEmail::class);
 
         Mail::fake();
-        (new SendOfferEmail($offer, 'office@duschking.at', 'Angebot A-2026-001'))->handle();
+        (new SendOfferEmail($offer, 'office@duschking.at', 'Angebot A-2026-001'))->handle(app(\App\Services\OfferSigning::class));
         Mail::assertSent(OfferMail::class, fn (OfferMail $mail) => $mail->hasReplyTo('info@korbitsch.at') && count($mail->attachments()) === 1);
         $this->assertSame('office@duschking.at', $offer->fresh()->sent_to);
         $this->assertTrue($offer->fresh()->isLocked());
     }
 
-    private function billOffer(Offer $offer): \App\Models\Invoice
+    private function billOffer(Offer $offer, bool $withMaintenance = true): \App\Models\Invoice
     {
+        $items = collect($offer->load('items')->toInvoiceItems());
+        if (! $withMaintenance) {
+            $items = $items->reject(fn ($item) => str_starts_with($item['description'], Offer::MAINTENANCE_ITEM));
+        }
+
         $this->post(route('invoices.store'), [
             'customer_id' => $this->customer->id, 'number' => '2026-100', 'invoice_date' => '2026-10-21', 'due_date' => '2026-11-04',
             'tax_rate' => 20, 'paid_amount' => 0, 'offer_id' => $offer->id,
-            'items' => collect($offer->load('items')->toInvoiceItems())->map(fn ($item) => [...$item, 'unit_price' => (float) $item['unit_price']])->all(),
+            'items' => $items->map(fn ($item) => [...$item, 'unit_price' => (float) $item['unit_price']])->values()->all(),
         ])->assertSessionHasNoErrors();
 
         return $this->user->invoices()->latest('id')->first();
@@ -210,13 +215,16 @@ class OfferTest extends TestCase
         $offer = $this->offer();
         $this->post(route('offers.accept', $offer));
 
-        // Only the project: the maintenance gets its own invoice once the site is live
+        // The project plus the first 12 months of maintenance in one invoice
         $this->get(route('invoices.create', ['offer' => $offer->id]))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('invoice.offer_id', $offer->id)
                 ->where('offer.number', 'A-2026-001')
-                ->has('invoice.items', 1)
-                ->where('invoice.items.0.unit_price', '3500.00'));
+                ->has('invoice.items', 2)
+                ->where('invoice.items.0.unit_price', '3500.00')
+                ->where('invoice.items.1.quantity', 12)
+                ->where('invoice.items.1.unit', 'Monat')
+                ->where('invoice.items.1.unit_price', '39.00'));
 
         $invoice = $this->billOffer($offer);
         $offer->refresh();
@@ -239,11 +247,37 @@ class OfferTest extends TestCase
         $this->get(route('dashboard'))->assertOk();
     }
 
-    public function test_go_live_starts_the_contract_and_bills_the_first_maintenance_year(): void
+    public function test_go_live_counts_the_first_year_of_the_project_invoice_as_paid(): void
     {
         $offer = $this->offer();
         $this->post(route('offers.accept', $offer));
-        $this->billOffer($offer);
+        $invoice = $this->billOffer($offer);
+        $contract = $offer->fresh()->maintenanceContract;
+        $this->assertSame($invoice->id, $contract->prepaid_invoice_id);
+
+        $this->post(route('contracts.start', $contract), ['start_date' => '2026-12-01'])
+            ->assertRedirect(route('contracts.edit', $contract));
+
+        // No maintenance invoice now: the first year runs from the go-live, billed with the project
+        $contract->refresh();
+        $this->assertSame('2027-12-01', $contract->next_invoice_date->toDateString());
+        $this->assertSame('active', $contract->status);
+        $billing = $contract->invoices()->first();
+        $this->assertSame($invoice->id, $billing->invoice_id);
+        $this->assertSame('2026-12-01', $billing->period_start->toDateString());
+        $this->assertSame('2027-11-30', $billing->period_end->toDateString());
+
+        // Project invoice deleted after all: the first year is open again
+        $this->delete(route('invoices.destroy', $invoice));
+        $this->assertSame('2026-12-01', $contract->fresh()->next_invoice_date->toDateString());
+        $this->assertSame(0, $contract->invoices()->count());
+    }
+
+    public function test_go_live_bills_the_first_maintenance_year_when_the_project_invoice_left_it_out(): void
+    {
+        $offer = $this->offer();
+        $this->post(route('offers.accept', $offer));
+        $this->billOffer($offer, withMaintenance: false);
         $contract = $offer->fresh()->maintenanceContract;
 
         $this->post(route('contracts.start', $contract), ['start_date' => '2026-12-01', 'monitor_enabled' => true])

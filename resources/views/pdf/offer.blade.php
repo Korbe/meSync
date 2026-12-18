@@ -21,6 +21,8 @@
     $maintenanceTax = round($offer->tax_amount - $projectTax, 2);
     $paymentDays = (int) ($issuer['payment_terms_days'] ?? 14);
     $acceptanceEmail = $issuer['email'] ?? null;
+    // Signed digitally: place/date, name and signature of the customer on the lines
+    $signed ??= null;
 @endphp
 <!DOCTYPE html>
 <html lang="de">
@@ -448,9 +450,56 @@
         vertical-align: bottom;
     }
 
+    /* Filled in when signed digitally */
+    .signatures tr.sign td.signed-text,
+    .signatures span.signed-text {
+        font-size: 8pt;
+        color: #0a0a0a;
+        padding-bottom: 3px;
+    }
+
     .signatures img {
         max-height: 50px;
         max-width: 170px;
+    }
+
+    /* Digital acceptance */
+
+    .signing {
+        margin-top: 22px;
+        page-break-inside: avoid;
+        border: 0.75px solid {{ $c['border'] }};
+        background: {{ $c['tint'] }};
+    }
+
+    .signing td {
+        padding: 10px 12px;
+        vertical-align: middle;
+        font-size: 8pt;
+        line-height: 1.5;
+        color: #404040;
+    }
+
+    .signing td.qr {
+        width: 86px;
+        padding-right: 0;
+    }
+
+    .signing td.qr img {
+        width: 80px;
+        height: 80px;
+    }
+
+    .signing-title {
+        font-weight: bold;
+        font-size: 9pt;
+        color: {{ $c['dark'] }};
+    }
+
+    .signing-link {
+        margin-top: 2px;
+        font-weight: bold;
+        color: #0a0a0a;
     }
 
     /* Footer */
@@ -723,24 +772,25 @@
 </div>
 
 @unless ($contractTerms)
-<table class="signatures"{!! $signature ? ' style="margin-top: 10px;"' : '' !!}>
-    @if ($signature)
+<table class="signatures"{!! ($signature || $signed) ? ' style="margin-top: 10px;"' : '' !!}>
+    @if ($signature || $signed)
         <tr class="sign">
-            <td></td>
+            <td class="signed-text">{{ $signed['place'] ?? '' }}</td>
             <td class="gap"></td>
-            <td></td>
+            <td>@if ($signed)<img src="{{ $signed['image'] }}" alt="Unterschrift Auftraggeber">@endif</td>
             <td class="gap"></td>
-            <td><img src="{{ $signature }}" alt="Unterschrift"></td>
+            <td>@if ($signature)<img src="{{ $signature }}" alt="Unterschrift">@endif</td>
         </tr>
     @endif
     <tr>
         <td>Ort, Datum</td>
         <td class="gap"></td>
-        <td>Unterschrift Auftraggeber</td>
+        <td>Unterschrift Auftraggeber{!! $signed ? '<br><span class="signed-text">'.e($signed['name']).'</span>' : '' !!}</td>
         <td class="gap"></td>
         <td>Unterschrift {{ $issuer['name'] ?? 'Auftragnehmer' }}</td>
     </tr>
 </table>
+@include('pdf.partials.offer-signing')
 @endunless
 
 {{-- Scope details: only what was chosen --}}
@@ -836,16 +886,16 @@
             <div class="clause">Alternativ kann das Angebot per E-Mail an {{ $acceptanceEmail }} angenommen werden, unter Angabe der Angebotsnummer {{ $offer->number }}.</div>
         @endif
 
-        <table class="signatures four"{!! $signature ? ' style="margin-top: 10px;"' : '' !!}>
-            @if ($signature)
+        <table class="signatures four"{!! ($signature || $signed) ? ' style="margin-top: 10px;"' : '' !!}>
+            @if ($signature || $signed)
                 <tr class="sign">
-                    <td></td>
+                    <td class="signed-text">{{ $signed['place'] ?? '' }}</td>
                     <td class="gap"></td>
-                    <td></td>
+                    <td class="signed-text">{{ $signed['name'] ?? '' }}</td>
                     <td class="gap"></td>
-                    <td></td>
+                    <td>@if ($signed)<img src="{{ $signed['image'] }}" alt="Unterschrift Kunde">@endif</td>
                     <td class="gap"></td>
-                    <td><img src="{{ $signature }}" alt="Unterschrift"></td>
+                    <td>@if ($signature)<img src="{{ $signature }}" alt="Unterschrift">@endif</td>
                 </tr>
             @endif
             <tr>
@@ -859,6 +909,7 @@
             </tr>
         </table>
     </div>
+    @include('pdf.partials.offer-signing')
 @endif
 
 </body>

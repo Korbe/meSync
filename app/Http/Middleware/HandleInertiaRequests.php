@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Enums\CustomerInterest;
 use App\Models\MaintenanceContract;
+use App\Models\BusinessProfile;
 use App\Models\User;
 use Inertia\Middleware;
 use Illuminate\Http\Request;
@@ -63,6 +64,12 @@ class HandleInertiaRequests extends Middleware
                     ? ['name' => $media->file_name, 'size' => $media->size, 'updated_at' => $media->updated_at]
                     : null)
                 : null,
+            // Data processing agreement: own text or the standard one, only needed on the profile page
+            'dpa' => fn () => $request->routeIs('profile.show') && $request->user() ? [
+                'enabled' => $request->user()->businessProfile?->dpa_enabled ?? true,
+                'template' => $request->user()->businessProfile?->dpaTemplate() ?? BusinessProfile::defaultDpaTemplate(),
+                'custom' => filled($request->user()->businessProfile?->dpa_template),
+            ] : null,
             // Sender / bank details for invoices, only needed on the profile page
             'businessProfile' => fn () => $request->routeIs('profile.show')
                 ? $request->user()?->businessProfile

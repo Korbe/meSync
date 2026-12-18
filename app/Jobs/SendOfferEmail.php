@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Mail\OfferMail;
 use App\Models\Offer;
+use App\Services\OfferSigning;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Mail;
@@ -28,8 +29,11 @@ class SendOfferEmail implements ShouldQueue
     ) {
     }
 
-    public function handle(): void
+    public function handle(OfferSigning $signing): void
     {
+        // The customer gets exactly the file that is stored from now on
+        $signing->freeze($this->offer);
+
         Mail::to($this->to)->send(new OfferMail($this->offer, $this->subject, $this->message));
 
         $this->offer->forceFill(['sent_at' => $this->offer->sent_at ?? now(), 'sent_to' => $this->to])->save();

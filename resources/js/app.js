@@ -7,7 +7,8 @@ import { ZiggyVue } from '../../vendor/tightenco/ziggy';
 const appName = document.querySelector('meta[name="application-name"]')?.content || 'meSync';
 
 createInertiaApp({
-    title: (title) => `${title} - ${appName}`,
+    // Pages for customers (e.g. signing an offer) carry their own name: " · " in the title, no app name
+    title: (title) => (title?.includes(' · ') ? title : `${title} - ${appName}`),
     withApp(app) {
         app.use(ZiggyVue).component('Link', Link);
     },

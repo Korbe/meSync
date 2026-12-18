@@ -8,22 +8,33 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Spatie\MediaLibrary\HasMedia;
+use Spatie\MediaLibrary\InteractsWithMedia;
 
 /**
  * Offer for a website or web app: project items plus the first 12 months of maintenance,
  * which are always part of it. The project invoice creates the maintenance contract, which
  * waits for the go-live and is billed on its own from then on.
  */
-class Offer extends Model
+class Offer extends Model implements HasMedia
 {
+    use InteractsWithMedia;
+
+    /**
+     * First line of the maintenance item on the project invoice: marks the first year as paid.
+     */
+    public const MAINTENANCE_ITEM = 'Laufende Betreuung (12 Monate)';
+
+    public const PAPER_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
+
     /**
      * @var array<int, string>
      */
     protected $fillable = [
         'customer_id',
-        'project_id',
         'type',
         'number',
         'title',
@@ -75,12 +86,79 @@ class Offer extends Model
             'sent_at' => 'datetime',
             'accepted_at' => 'datetime',
             'declined_at' => 'datetime',
+            'withdrawn_at' => 'datetime',
+            'renew_dpa' => 'boolean',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        // The database removes the signature requests with the offer, their files not
+        static::deleting(fn (Offer $offer) => $offer->signatureRequests()->get()->each->delete());
+    }
+
+    public function registerMediaCollections(): void
+    {
+        // The PDF as it went to the customer (frozen when sent / handed over)
+        $this->addMediaCollection('document')
+            ->singleFile()
+            ->useDisk('local')
+            ->acceptsMimeTypes(['application/pdf']);
+
+        // Scan of the offer signed on paper
+        $this->addMediaCollection('paper')
+            ->singleFile()
+            ->useDisk('local')
+            ->acceptsMimeTypes(self::PAPER_TYPES);
     }
 
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function signatureRequests(): HasMany
+    {
+        return $this->hasMany(SignatureRequest::class);
+    }
+
+    /**
+     * The link that is valid right now (or was used), not a revoked one.
+     */
+    public function signatureRequest(): HasOne
+    {
+        return $this->hasOne(SignatureRequest::class)->whereNull('revoked_at')->latest('id');
+    }
+
+    /**
+     * The valid link for signing, created when there is none yet. Offers that are decided
+     * against or withdrawn get none.
+     */
+    public function ensureSignatureRequest(): ?SignatureRequest
+    {
+        if ($this->declined_at !== null || $this->withdrawn_at !== null) {
+            return null;
+        }
+
+        $request = $this->signatureRequest()->first();
+
+        if (! $request) {
+            $request = $this->signatureRequests()->make();
+            $request->token = SignatureRequest::newToken();
+            $request->save();
+        }
+
+        $this->setRelation('signatureRequest', $request);
+
+        return $request;
+    }
+
+    /**
+     * Frozen: the PDF is stored and doesn't change any more.
+     */
+    public function isFrozen(): bool
+    {
+        return $this->getFirstMedia('document') !== null;
     }
 
     public function customer(): BelongsTo
@@ -103,17 +181,12 @@ class Offer extends Model
         return $this->belongsTo(Invoice::class);
     }
 
-    public function project(): BelongsTo
-    {
-        return $this->belongsTo(Project::class);
-    }
-
     /**
      * Sent or decided offers stay as the customer got them; changes go into a copy.
      */
     public function isLocked(): bool
     {
-        return $this->sent_at !== null || $this->accepted_at !== null || $this->declined_at !== null;
+        return $this->sent_at !== null || $this->accepted_at !== null || $this->declined_at !== null || $this->withdrawn_at !== null;
     }
 
     /**
@@ -131,17 +204,18 @@ class Offer extends Model
     }
 
     /**
-     * Filter by status: open (undecided, still valid) | accepted | declined | expired.
+     * Filter by status: open (undecided, still valid) | accepted | declined | expired | withdrawn.
      */
     public function scopeWhereStatus(Builder $query, string $status): void
     {
-        $undecided = fn (Builder $query) => $query->whereNull('accepted_at')->whereNull('declined_at');
+        $undecided = fn (Builder $query) => $query->whereNull('accepted_at')->whereNull('declined_at')->whereNull('withdrawn_at');
 
         match ($status) {
             'open' => $undecided($query)->where('valid_until', '>=', today()->toDateString()),
             'accepted' => $query->whereNotNull('accepted_at'),
             'declined' => $query->whereNotNull('declined_at'),
             'expired' => $undecided($query)->where('valid_until', '<', today()->toDateString()),
+            'withdrawn' => $query->whereNull('accepted_at')->whereNull('declined_at')->whereNotNull('withdrawn_at'),
             default => null,
         };
     }
@@ -163,7 +237,6 @@ class Offer extends Model
         return DB::transaction(function () use ($invoice) {
             $contract = $this->user->maintenanceContracts()->create([
                 'customer_id' => $this->customer_id,
-                'project_id' => $this->project_id,
                 'type' => $this->type,
                 'name' => $this->title,
                 'url' => $this->url,
@@ -172,6 +245,12 @@ class Offer extends Model
                 'next_invoice_date' => null,
                 'notes' => "Aus Angebot {$this->number}",
             ]);
+
+            // First 12 months billed along with the project: paid from the go-live on
+            $invoice->loadMissing('items');
+            if ($invoice->items->contains(fn ($item) => str_contains(mb_strtolower($item->description), 'wartung') || str_starts_with($item->description, self::MAINTENANCE_ITEM))) {
+                $contract->forceFill(['prepaid_invoice_id' => $invoice->id])->save();
+            }
 
             $this->forceFill(['invoice_id' => $invoice->id, 'maintenance_contract_id' => $contract->id])->save();
 
@@ -216,7 +295,7 @@ class Offer extends Model
 
             $copy = $this->user->offers()->create([
                 ...$this->only([
-                    'customer_id', 'project_id', 'type', 'title', 'url', 'tax_rate', 'package', 'features', 'integrations', 'other_function',
+                    'customer_id', 'type', 'title', 'url', 'tax_rate', 'package', 'features', 'integrations', 'other_function',
                     'content_delivery', 'payment_terms', 'reference_customer', 'maintenance_package', 'maintenance_monthly_price',
                     'intro', 'notes', 'recipient', 'issuer',
                 ]),
@@ -234,14 +313,27 @@ class Offer extends Model
     }
 
     /**
-     * Items for the project invoice of an accepted offer. The maintenance is billed separately
-     * once the contract starts with the go-live.
+     * Items for the first invoice of an accepted offer: the project plus the first 12 months of
+     * maintenance. Those count as paid when the contract starts with the go-live.
      *
      * @return array<int, array<string, mixed>>
      */
     public function toInvoiceItems(): array
     {
-        return $this->items->map(fn (OfferItem $item) => $item->only(['description', 'quantity', 'unit', 'unit_price']))->all();
+        $items = $this->items->map(fn (OfferItem $item) => $item->only(['description', 'quantity', 'unit', 'unit_price']))->all();
+
+        if ((float) $this->maintenance_monthly_price > 0) {
+            $items[] = [
+                'description' => self::MAINTENANCE_ITEM."\n"
+                    ."{$this->type_label} Wartung & Betreuung".($this->maintenance_package ? " · Paket {$this->maintenance_package}" : '')."\n"
+                    .'Zeitraum: 12 Monate ab Go-Live',
+                'quantity' => 12,
+                'unit' => 'Monat',
+                'unit_price' => $this->maintenance_monthly_price,
+            ];
+        }
+
+        return $items;
     }
 
     protected function typeLabel(): Attribute
@@ -295,13 +387,14 @@ class Offer extends Model
     }
 
     /**
-     * accepted | declined | expired | sent | draft
+     * accepted | declined | withdrawn | expired | sent | draft
      */
     protected function status(): Attribute
     {
         return Attribute::get(fn () => match (true) {
             $this->accepted_at !== null => 'accepted',
             $this->declined_at !== null => 'declined',
+            $this->withdrawn_at !== null => 'withdrawn',
             $this->valid_until->lt(today()) => 'expired',
             $this->sent_at !== null => 'sent',
             default => 'draft',

@@ -25,8 +25,7 @@ const invoiceForm = useForm({
 
 // Go-live: start the contract (waiting since the invoice of its offer)
 const startForm = useForm({
-    // Usually live when the implementation of its project was finished
-    start_date: props.contract.project?.completed_at ?? today(),
+    start_date: today(),
     monitor_enabled: !!props.contract.url,
 });
 const start = () => startForm.post(route('contracts.start', props.contract.id), { preserveScroll: true });
@@ -122,7 +121,12 @@ const dueClass = computed(() => ({
                     <template v-if="contract.status === 'pending'">
                         <h2 class="card-title"><RocketLaunchIcon class="h-5 w-5 text-accent" />Wartet auf Go-Live</h2>
                         <p class="mt-3 text-sm text-gray-600 dark:text-gray-400">
-                            Der Vertrag beginnt, sobald die Seite live ist. Beim Start erstellst du gleich die Wartungsrechnung für die ersten 12 Monate ({{ formatMoney(contract.annual_price) }}) und verschickst sie.
+                            <template v-if="contract.prepaid_invoice_id">
+                                Der Vertrag beginnt, sobald die Seite live ist. Die ersten 12 Monate ({{ formatMoney(contract.annual_price) }}) sind schon mit der Projektrechnung verrechnet – ab dem Start gelten sie als bezahlt, die nächste Wartungsrechnung ist ein Jahr später fällig.
+                            </template>
+                            <template v-else>
+                                Der Vertrag beginnt, sobald die Seite live ist. Beim Start erstellst du gleich die Wartungsrechnung für die ersten 12 Monate ({{ formatMoney(contract.annual_price) }}) und verschickst sie.
+                            </template>
                         </p>
                         <form @submit.prevent="start" class="mt-5 flex flex-wrap items-end gap-4 border-t border-gray-200 pt-5 dark:border-white/[0.08]">
                             <VInput id="start_date_live" type="date" label="Live seit" v-model="startForm.start_date" :error="startForm.errors.start_date" />

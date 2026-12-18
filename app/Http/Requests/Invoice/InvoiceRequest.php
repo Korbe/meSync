@@ -46,7 +46,6 @@ class InvoiceRequest extends FormRequest
         return [
             'customer_id' => ['required', Rule::exists('customers', 'id')->where('user_id', $userId)],
             'maintenance_contract_id' => ['nullable', Rule::exists('maintenance_contracts', 'id')->where('user_id', $userId)],
-            'project_id' => ['nullable', Rule::exists('projects', 'id')->where('user_id', $userId)],
             'number' => ['required', 'string', 'max:50', Rule::unique('invoices', 'number')->where('user_id', $userId)->ignore($invoice?->id)],
             'invoice_date' => 'required|date',
             'due_date' => 'required|date|after_or_equal:invoice_date',

@@ -4,7 +4,8 @@ namespace App\Services;
 
 use App\Models\InventoryItem;
 use App\Models\Invoice;
-use App\Models\Project;
+use App\Models\Offer;
+use App\Models\SignatureRequest;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -50,7 +51,6 @@ class Backup
                 'business_profiles' => $this->rows('business_profiles', 'user_id', [$user->id]),
                 'catalog_items' => $this->rows('catalog_items', 'user_id', [$user->id]),
                 'customers' => $this->rows('customers', 'user_id', [$user->id]),
-                'projects' => $this->rows('projects', 'user_id', [$user->id]),
                 'maintenance_contracts' => $this->rows('maintenance_contracts', 'user_id', [$user->id]),
                 // Settings and current status, the check history isn't backed up
                 'monitors' => $this->rows('monitors', 'user_id', [$user->id]),
@@ -65,6 +65,7 @@ class Backup
                 'time_sessions' => $this->rows('time_sessions', 'user_id', [$user->id]),
                 'offers' => $this->rows('offers', 'user_id', [$user->id]),
                 'offer_items' => $this->rows('offer_items', 'offer_id', DB::table('offers')->where('user_id', $user->id)->pluck('id')),
+                'signature_requests' => $this->rows('signature_requests', 'offer_id', DB::table('offers')->where('user_id', $user->id)->pluck('id')),
             ],
             'logo' => $image('logo'),
             'signature' => $image('signature'),
@@ -80,14 +81,8 @@ class Backup
                 ])
                 ->values()
                 ->all(),
-            'project_files' => $user->projects()->with('media')->get()
-                ->flatMap(fn (Project $project) => $project->getMedia('files')->filter(fn ($media) => is_file($media->getPath()))->map(fn ($media) => [
-                    'project_id' => $project->id,
-                    'file_name' => $media->file_name,
-                    'content' => base64_encode(file_get_contents($media->getPath())),
-                ]))
-                ->values()
-                ->all(),
+            // Frozen offer PDFs, paper scans, signatures and signed PDFs
+            'offer_files' => $this->offerFiles($user),
             'receipts' => $user->inventoryItems()->with('media')->get()
                 ->map(fn (InventoryItem $item) => [$item, $item->getFirstMedia('receipt')])
                 ->filter(fn ($pair) => $pair[1] && is_file($pair[1]->getPath()))
@@ -121,15 +116,18 @@ class Backup
         $this->validate($backup);
 
         // Older backups don't know the inventory and finances yet
-        $data = $backup['data'] + ['inventory_items' => [], 'recurring_expenses' => [], 'recurring_payments' => [], 'finance_entries' => [], 'time_sessions' => [], 'offers' => [], 'offer_items' => [], 'projects' => [], 'monitors' => []];
+        $data = $backup['data'] + ['inventory_items' => [], 'recurring_expenses' => [], 'recurring_payments' => [], 'finance_entries' => [], 'time_sessions' => [], 'offers' => [], 'offer_items' => [], 'signature_requests' => [], 'monitors' => []];
+        // Projects were removed: those of older backups are left out
+        unset($data['projects']);
         $imported = array_fill_keys(array_keys($data), 0);
         $skippedInvoices = [];
 
         $inventory = [];
         $restoredInvoices = [];
-        $projects = [];
+        $offers = [];
+        $signatureRequests = [];
 
-        DB::transaction(function () use ($user, $data, $replace, &$imported, &$skippedInvoices, &$inventory, &$restoredInvoices, &$projects) {
+        DB::transaction(function () use ($user, $data, $replace, &$imported, &$skippedInvoices, &$inventory, &$restoredInvoices, &$offers, &$signatureRequests) {
             if ($replace) {
                 $this->wipe($user);
             }
@@ -178,12 +176,6 @@ class Backup
                 $imported['customers']++;
             }
 
-            foreach ($data['projects'] as $row) {
-                if (isset($customers[$row['customer_id']])) {
-                    $projects[$row['id']] = $this->insert('projects', $row, ['user_id' => $user->id, 'customer_id' => $customers[$row['customer_id']]]);
-                    $imported['projects']++;
-                }
-            }
 
             $contracts = [];
             foreach ($data['maintenance_contracts'] as $row) {
@@ -194,7 +186,8 @@ class Backup
                 $contracts[$row['id']] = $this->insert('maintenance_contracts', $row, [
                     'user_id' => $user->id,
                     'customer_id' => $customers[$row['customer_id']],
-                    'project_id' => $projects[$row['project_id'] ?? null] ?? null,
+                    // Points to an invoice: set once the invoices are in
+                    'prepaid_invoice_id' => null,
                 ]);
                 $imported['maintenance_contracts']++;
             }
@@ -241,7 +234,6 @@ class Backup
                     'user_id' => $user->id,
                     'customer_id' => $customers[$row['customer_id'] ?? null] ?? null,
                     'maintenance_contract_id' => $contracts[$row['maintenance_contract_id'] ?? null] ?? null,
-                    'project_id' => $projects[$row['project_id'] ?? null] ?? null,
                     'cancels_invoice_id' => null,
                 ]);
                 $imported['invoices']++;
@@ -281,7 +273,6 @@ class Backup
 
             // Offers: customer, contract and invoice by their new IDs. Numbers are unique like
             // invoice numbers, so an offer whose number exists is skipped.
-            $offers = [];
             foreach ($data['offers'] as $row) {
                 if (DB::table('offers')->where('user_id', $user->id)->where('number', $row['number'])->exists()) {
                     continue;
@@ -292,7 +283,6 @@ class Backup
                     'customer_id' => $customers[$row['customer_id'] ?? null] ?? null,
                     'maintenance_contract_id' => $contracts[$row['maintenance_contract_id'] ?? null] ?? null,
                     'invoice_id' => $invoices[$row['invoice_id'] ?? null] ?? null,
-                    'project_id' => $projects[$row['project_id'] ?? null] ?? null,
                 ]);
                 $imported['offers']++;
             }
@@ -301,6 +291,14 @@ class Backup
                 if (isset($offers[$row['offer_id']])) {
                     $this->insert('offer_items', $row, ['offer_id' => $offers[$row['offer_id']]]);
                     $imported['offer_items']++;
+                }
+            }
+
+            foreach ($data['signature_requests'] as $row) {
+                if (isset($offers[$row['offer_id']])) {
+                    $token = DB::table('signature_requests')->where('token', $row['token'])->exists() ? SignatureRequest::newToken() : $row['token'];
+                    $signatureRequests[$row['id']] = $this->insert('signature_requests', $row, ['offer_id' => $offers[$row['offer_id']], 'token' => $token]);
+                    $imported['signature_requests']++;
                 }
             }
 
@@ -313,6 +311,13 @@ class Backup
                     $imported['maintenance_invoices']++;
                 }
             }
+
+            // First year billed with the project invoice of the offer
+            foreach ($data['maintenance_contracts'] as $row) {
+                if (isset($contracts[$row['id']], $invoices[$row['prepaid_invoice_id'] ?? null])) {
+                    DB::table('maintenance_contracts')->where('id', $contracts[$row['id']])->update(['prepaid_invoice_id' => $invoices[$row['prepaid_invoice_id']]]);
+                }
+            }
         });
 
         $this->restoreImage($user, 'logo', $backup['logo'] ?? null, $replace);
@@ -320,8 +325,8 @@ class Backup
             $this->restoreImage($user, $collection, $backup[$collection] ?? null, $replace);
         }
         $this->restoreReceipts($backup['receipts'] ?? [], $inventory);
-        $this->restoreProjectFiles($backup['project_files'] ?? [], $projects);
         $this->restoreInvoiceOriginals($backup['invoice_originals'] ?? [], $restoredInvoices);
+        $this->restoreOfferFiles($backup['offer_files'] ?? [], $offers, $signatureRequests);
 
         return ['imported' => $imported, 'skipped_invoices' => $skippedInvoices];
     }
@@ -353,7 +358,7 @@ class Backup
     {
         // Files first: deleting the rows below would leave them behind
         $user->invoices()->whereHas('media')->with('media')->get()->each(fn (Invoice $invoice) => $invoice->clearMediaCollection('original'));
-        $user->projects()->whereHas('media')->with('media')->get()->each(fn (Project $project) => $project->clearMediaCollection('files'));
+        $user->offers()->where(fn ($query) => $query->whereHas('media')->orWhereHas('signatureRequests'))->get()->each->delete();
 
         DB::table('invoices')->where('user_id', $user->id)->update(['cancels_invoice_id' => null]);
         DB::table('invoices')->where('user_id', $user->id)->delete();
@@ -365,7 +370,6 @@ class Backup
         DB::table('finance_entries')->where('user_id', $user->id)->delete();
         DB::table('time_sessions')->where('user_id', $user->id)->delete();
         DB::table('offers')->where('user_id', $user->id)->delete();
-        DB::table('projects')->where('user_id', $user->id)->delete();
 
         // Through the models, so the receipt files are deleted too
         $user->inventoryItems()->get()->each->delete();
@@ -405,32 +409,61 @@ class Backup
     }
 
     /**
-     * @param  array<int, array<string, mixed>>  $receipts
-     * @param  array<int, int>  $inventory  old ID => new ID
+     * Files of offers and their signatures, as base64.
+     *
+     * @return array<int, array<string, mixed>>
      */
+    private function offerFiles(User $user): array
+    {
+        $file = fn (string $type, int $id, $media) => [
+            'type' => $type,
+            'id' => $id,
+            'collection' => $media->collection_name,
+            'file_name' => $media->file_name,
+            'content' => base64_encode(file_get_contents($media->getPath())),
+        ];
+
+        $offers = $user->offers()->whereHas('media')->with('media')->get()
+            ->flatMap(fn (Offer $offer) => $offer->media->filter(fn ($media) => is_file($media->getPath()))->map(fn ($media) => $file('offer', $offer->id, $media)));
+
+        $requests = SignatureRequest::whereHas('offer', fn ($query) => $query->where('user_id', $user->id))->whereHas('media')->with('media')->get()
+            ->flatMap(fn (SignatureRequest $request) => $request->media->filter(fn ($media) => is_file($media->getPath()))->map(fn ($media) => $file('signature_request', $request->id, $media)));
+
+        return $offers->concat($requests)->values()->all();
+    }
+
     /**
      * @param  array<int, array<string, mixed>>  $files
-     * @param  array<int, int>  $projects  old id => new id
+     * @param  array<int, int>  $offers  old ID => new ID
+     * @param  array<int, int>  $signatureRequests  old ID => new ID
      */
-    private function restoreProjectFiles(array $files, array $projects): void
+    private function restoreOfferFiles(array $files, array $offers, array $signatureRequests): void
     {
         foreach ($files as $file) {
-            $project = Project::find($projects[$file['project_id'] ?? null] ?? null);
+            $model = match ($file['type'] ?? null) {
+                'offer' => Offer::find($offers[$file['id'] ?? null] ?? null),
+                'signature_request' => SignatureRequest::find($signatureRequests[$file['id'] ?? null] ?? null),
+                default => null,
+            };
 
-            if (! $project) {
+            if (! $model || ! in_array($file['collection'] ?? null, ['document', 'paper', 'signature', 'signed'], true)) {
                 continue;
             }
 
             try {
-                $project->addMediaFromBase64($file['content'])
+                $model->addMediaFromBase64($file['content'])
                     ->usingFileName(basename($file['file_name'] ?? 'datei.pdf'))
-                    ->toMediaCollection('files');
+                    ->toMediaCollection($file['collection']);
             } catch (\Throwable $e) {
                 report($e);
             }
         }
     }
 
+    /**
+     * @param  array<int, array<string, mixed>>  $receipts
+     * @param  array<int, int>  $inventory  old ID => new ID
+     */
     private function restoreReceipts(array $receipts, array $inventory): void
     {
         foreach ($receipts as $receipt) {

@@ -23,7 +23,6 @@ class Invoice extends Model implements HasMedia
      */
     protected $fillable = [
         'customer_id',
-        'project_id',
         'maintenance_contract_id',
         'cancels_invoice_id',
         'number',
@@ -81,11 +80,6 @@ class Invoice extends Model implements HasMedia
     public function maintenanceContract(): BelongsTo
     {
         return $this->belongsTo(MaintenanceContract::class);
-    }
-
-    public function project(): BelongsTo
-    {
-        return $this->belongsTo(Project::class);
     }
 
     /**

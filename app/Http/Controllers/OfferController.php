@@ -9,6 +9,8 @@ use App\Models\Customer;
 use App\Models\Offer;
 use App\Models\User;
 use App\Services\OfferPdf;
+use App\Services\OfferSigning;
+use App\Models\SignatureRequest;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -71,18 +73,16 @@ class OfferController extends Controller
     {
         $user = $request->user();
         $today = today();
-        $project = $request->integer('project') ? $user->projects()->findOrFail($request->integer('project')) : null;
-        $type = $project?->type ?? MaintenanceContractType::Website;
+        $type = MaintenanceContractType::Website;
 
         return Inertia::render('Offers/Create', [
             ...$this->formOptions($request),
             'offer' => [
-                'customer_id' => $project?->customer_id ?? ($request->integer('customer') ?: null),
-                'project_id' => $project?->id ?? 'new',
+                'customer_id' => $request->integer('customer') ?: null,
                 'type' => $type->value,
                 'number' => Offer::nextNumberFor($user, $today->year),
-                'title' => $project?->name ?? '',
-                'url' => $project?->url ?? '',
+                'title' => '',
+                'url' => '',
                 'offer_date' => $today->toDateString(),
                 'valid_until' => $today->copy()->addDays(config('offers.valid_days'))->toDateString(),
                 'tax_rate' => $user->businessProfile->default_tax_rate ?? 20,
@@ -106,7 +106,6 @@ class OfferController extends Controller
     {
         $offer = DB::transaction(function () use ($request) {
             $offer = $request->user()->offers()->create($this->offerAttributes($request));
-            $this->createProjectIfWanted($request, $offer);
             $this->syncItems($offer, $request->validated('items'));
 
             return $offer;
@@ -124,7 +123,7 @@ class OfferController extends Controller
         return Inertia::render('Offers/Update', [
             ...$this->formOptions($request),
             // Complete models: their computed attributes (status, totals) need all columns
-            'offer' => $offer->load(['items', 'maintenanceContract', 'invoice.items', 'invoice.payments', 'project:id,name,completed_at']),
+            'offer' => $offer->load(['items', 'maintenanceContract', 'invoice.items', 'invoice.payments']),
             'mail' => [
                 'to' => $offer->customer?->email ?? '',
                 'subject' => "Angebot {$offer->number}".(filled($sender) ? " von {$sender}" : '')." – {$offer->title}",
@@ -135,6 +134,14 @@ class OfferController extends Controller
             ],
             'locked' => $offer->isLocked(),
             'canReopen' => $offer->canReopen(),
+            'signing' => $this->signingData($offer),
+            'confirmMail' => [
+                'to' => $offer->customer?->email ?? '',
+                'subject' => "Bitte digital bestätigen: Angebot {$offer->number} – {$offer->title}",
+                'replyTo' => $offer->issuer['email'] ?? $request->user()->businessProfile?->email,
+                'demo' => $request->user()->isDemo(),
+                'attachments' => [],
+            ],
         ]);
     }
 
@@ -142,11 +149,17 @@ class OfferController extends Controller
     {
         Gate::authorize('update', $offer);
 
+        $before = $this->fingerprint($offer);
+
         DB::transaction(function () use ($request, $offer) {
             $offer->update($this->offerAttributes($request));
-            $this->createProjectIfWanted($request, $offer);
             $this->syncItems($offer, $request->validated('items'));
         });
+
+        // A printout of the old version must not be signable: new link and QR code
+        if ($this->fingerprint($offer->refresh()) !== $before) {
+            app(OfferSigning::class)->rotate($offer);
+        }
 
         return to_route('offers.edit', $offer)->with('success', 'Angebot wurde gespeichert.');
     }
@@ -201,11 +214,12 @@ class OfferController extends Controller
     /**
      * Mark as sent without emailing it, e.g. handed over in person.
      */
-    public function markSent(Offer $offer): RedirectResponse
+    public function markSent(Offer $offer, OfferSigning $signing): RedirectResponse
     {
         Gate::authorize('view', $offer);
 
         $offer->forceFill(['sent_at' => $offer->sent_at ?? now()])->save();
+        $signing->freeze($offer);
 
         return back()->with('success', "Angebot {$offer->number} ist als übergeben markiert.");
     }
@@ -249,13 +263,76 @@ class OfferController extends Controller
         return back()->with('success', 'Angebot ist wieder offen.');
     }
 
-    public function duplicate(Offer $offer): RedirectResponse
+    public function duplicate(Request $request, Offer $offer, OfferSigning $signing): RedirectResponse
     {
         Gate::authorize('view', $offer);
 
         $copy = $offer->load('items')->duplicate();
 
+        // Revised version: link and QR code on the old one stop working
+        if ($request->boolean('withdraw') && $offer->accepted_at === null && $offer->declined_at === null && $offer->withdrawn_at === null) {
+            $signing->withdraw($offer);
+        }
+
         return to_route('offers.edit', $copy)->with('success', "Kopie {$copy->number} erstellt – du kannst sie jetzt bearbeiten.");
+    }
+
+    /**
+     * Digital signature: link, QR code, viewed, result, data processing agreement, paper scan.
+     *
+     * @return array<string, mixed>
+     */
+    private function signingData(Offer $offer): array
+    {
+        $signing = app(OfferSigning::class);
+        $request = $offer->signatureRequest()->first();
+        $signed = $offer->signatureRequests()->whereNotNull('decision')->latest('decided_at')->first();
+        $dpa = $signing->customerDpa($offer);
+        $paper = $offer->getFirstMedia('paper');
+
+        return [
+            'link' => $request && ! $request->isDecided() ? [
+                'url' => $request->url(),
+                'qr' => route('offers.signature.qr', ['offer' => $offer, 'v' => $request->id]),
+                'state' => $request->state(),
+                'expires' => $signing->validUntil($request)?->toDateString(),
+                'first_viewed_at' => $request->first_viewed_at,
+                'last_viewed_at' => $request->last_viewed_at,
+            ] : null,
+            'result' => $signed ? [
+                'decision' => $signed->decision,
+                'label' => SignatureRequest::DECISIONS[$signed->decision] ?? $signed->decision,
+                'decided_at' => $signed->decided_at,
+                'signer_name' => $signed->signer_name,
+                'signer_role' => $signed->signer_role,
+                'reason' => $signed->decline_reason,
+                'method' => SignatureRequest::METHODS[$signed->method] ?? $signed->method,
+                'includes_dpa' => $signed->includes_dpa,
+                'document_hash' => $signed->document_hash,
+                'download' => $signed->isSigned() ? route('offers.signed', $offer) : null,
+            ] : null,
+            'frozen' => $offer->isFrozen(),
+            'dpa' => [
+                'enabled' => $offer->user->businessProfile?->dpa_enabled ?? true,
+                'existing' => $dpa ? ['date' => $dpa->decided_at->toDateString(), 'offer' => $dpa->offer->number, 'offer_id' => $dpa->offer_id] : null,
+                'renew' => $offer->renew_dpa,
+            ],
+            'paper' => $paper ? ['name' => $paper->file_name, 'url' => route('offers.paper.show', $offer), 'uploaded_at' => $paper->created_at] : null,
+        ];
+    }
+
+    /**
+     * What the PDF shows: changes of the draft get a new link.
+     */
+    private function fingerprint(Offer $offer): string
+    {
+        $offer->load('items');
+
+        return md5(json_encode([
+            $offer->only(['customer_id', 'type', 'number', 'title', 'url', 'offer_date', 'valid_until', 'tax_rate', 'package', 'features', 'integrations',
+                'other_function', 'content_delivery', 'payment_terms', 'reference_customer', 'maintenance_package', 'maintenance_monthly_price', 'intro', 'notes', 'recipient']),
+            $offer->items->map->only(['description', 'quantity', 'unit', 'unit_price', 'list_price']),
+        ]));
     }
 
     /**
@@ -275,7 +352,6 @@ class OfferController extends Controller
             'features' => $isWebapp ? array_values($request->validated('features', [])) : [],
             'integrations' => $isWebapp ? array_values($request->validated('integrations', [])) : [],
             'reference_customer' => $request->boolean('reference_customer'),
-            'project_id' => $request->validated('project_id') === 'new' ? null : $request->validated('project_id'),
             'offer_date' => Carbon::parse($request->validated('offer_date')),
             'valid_until' => Carbon::parse($request->validated('valid_until')),
             'recipient' => [
@@ -287,25 +363,6 @@ class OfferController extends Controller
             ],
             'issuer' => $request->user()->businessProfile?->toIssuer() ?? [],
         ];
-    }
-
-    /**
-     * "Neues Projekt anlegen": the project takes customer, type, name and domain from the offer.
-     */
-    private function createProjectIfWanted(OfferRequest $request, Offer $offer): void
-    {
-        if ($request->validated('project_id') !== 'new') {
-            return;
-        }
-
-        $project = $request->user()->projects()->create([
-            'customer_id' => $offer->customer_id,
-            'type' => $offer->type,
-            'name' => $offer->title,
-            'url' => $offer->url,
-        ]);
-
-        $offer->forceFill(['project_id' => $project->id])->save();
     }
 
     /**
@@ -342,12 +399,6 @@ class OfferController extends Controller
                     'label' => $customer->display_name,
                     'recipient' => $customer->toRecipient(),
                 ]),
-            'projects' => $user->projects()->with('customer')->latest()->get()->map(fn ($project) => [
-                'value' => $project->id,
-                'label' => "{$project->name} · {$project->customer->display_name}",
-                ...$project->only(['customer_id', 'name', 'url']),
-                'type' => $project->type->value,
-            ]),
             'catalog' => $user->catalogItems()->where('pricing', '!=', 'time')->orderBy('name')->get(['id', 'name', 'description', 'unit', 'unit_price']),
             'types' => collect(MaintenanceContractType::cases())->map(fn (MaintenanceContractType $type) => [
                 'value' => $type->value,

@@ -32,21 +32,10 @@ class MaintenanceContractController extends Controller
 
     public function create(Request $request): Response
     {
-        // From a project (ordered without an offer): customer, type, name and address from there,
-        // the start from the completion of the implementation
-        $project = $request->integer('project') ? $request->user()->projects()->findOrFail($request->integer('project')) : null;
-
         return Inertia::render('MaintenanceContracts/Create', [
             ...$this->formOptions($request),
             'customerId' => $request->integer('customer') ?: null,
-            'prefill' => $project ? [
-                'project_id' => $project->id,
-                'customer_id' => $project->customer_id,
-                'type' => $project->type->value,
-                'name' => $project->name,
-                'url' => $project->url,
-                'start_date' => $project->completed_at?->toDateString(),
-            ] : null,
+            'prefill' => null,
         ]);
     }
 
@@ -64,7 +53,7 @@ class MaintenanceContractController extends Controller
 
         return Inertia::render('MaintenanceContracts/Update', [
             ...$this->formOptions($request),
-            'contract' => $contract->load(['customer', 'invoices', 'monitor', 'project:id,completed_at']),
+            'contract' => $contract->load(['customer', 'invoices', 'monitor']),
             'dueSoonDays' => MaintenanceContract::DUE_SOON_DAYS,
         ]);
     }
@@ -107,8 +96,16 @@ class MaintenanceContractController extends Controller
             return back()->with('error', 'Dieser Vertrag läuft bereits.');
         }
 
-        $contract->start(Carbon::parse($validated['start_date']));
+        $prepaid = $contract->start(Carbon::parse($validated['start_date']));
         $contract->syncMonitor(['enabled' => $request->boolean('monitor_enabled')]);
+
+        // First year billed with the project invoice: nothing to invoice now
+        if ($prepaid) {
+            $contract->refresh();
+
+            return to_route('contracts.edit', $contract)
+                ->with('success', "Wartungsvertrag „{$contract->name}“ läuft ab {$contract->start_date->format('d.m.Y')}. Die ersten 12 Monate sind mit Rechnung {$contract->prepaidInvoice?->number} verrechnet – nächste Wartungsrechnung am {$contract->next_invoice_date->format('d.m.Y')}.");
+        }
 
         // On to the maintenance invoice for the first 12 months (also when the go-live date lies ahead), sent right after saving
         return to_route('invoices.create', ['contract' => $contract, 'send' => 1, 'early' => 1])
