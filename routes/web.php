@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Routing\RedirectController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AddressSearchController;
 use App\Http\Controllers\BackupController;
@@ -95,6 +96,8 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified',
     Route::put('/monitoring/order', [MonitoringController::class, 'order'])->name('monitoring.order');
     Route::delete('/monitoring/order', [MonitoringController::class, 'resetOrder'])->name('monitoring.order.reset');
     Route::resource('contracts', MaintenanceContractController::class)->except('show');
+    // No own page: opening the address (link, back button) goes to the edit page instead of a 405
+    Route::get('/contracts/{contract}', RedirectController::class)->defaults('destination', '/contracts/{contract}/edit')->defaults('status', 302)->whereNumber('contract');
     Route::post('/contracts/{contract}/invoices', [MaintenanceInvoiceController::class, 'store'])->name('contracts.invoices.store');
     Route::delete('/contracts/{contract}/invoices/{invoice}', [MaintenanceInvoiceController::class, 'destroy'])->name('contracts.invoices.destroy');
 
@@ -109,6 +112,8 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified',
     Route::get('/invoices/{invoice}/payments/{payment}/receipt', [InvoicePaymentController::class, 'receipt'])->name('invoices.payments.receipt');
     Route::post('/invoices/{invoice}/payments/{payment}/receipt', [InvoicePaymentController::class, 'sendReceipt'])->name('invoices.payments.receipt.send');
     Route::resource('invoices', InvoiceController::class)->except('show');
+    // No own page: opening the address (link, back button) goes to the edit page instead of a 405
+    Route::get('/invoices/{invoice}', RedirectController::class)->defaults('destination', '/invoices/{invoice}/edit')->defaults('status', 302)->whereNumber('invoice');
 
 
     Route::get('/offers/{offer}/pdf', [OfferController::class, 'download'])->name('offers.download');
@@ -123,11 +128,15 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified',
     Route::get('/offers/{offer}/signature/qr', [OfferSignatureController::class, 'qr'])->name('offers.signature.qr');
     Route::get('/offers/{offer}/signed', [OfferSignatureController::class, 'signed'])->name('offers.signed');
     Route::post('/offers/{offer}/withdraw', [OfferSignatureController::class, 'withdraw'])->name('offers.withdraw');
+    Route::post('/offers/{offer}/signature/lock', [OfferSignatureController::class, 'lock'])->name('offers.signature.lock');
+    Route::delete('/offers/{offer}/signature/lock', [OfferSignatureController::class, 'unlock'])->name('offers.signature.unlock');
     Route::patch('/offers/{offer}/renew-dpa', [OfferSignatureController::class, 'renewDpa'])->name('offers.renew-dpa');
     Route::get('/offers/{offer}/paper', [OfferSignatureController::class, 'showPaper'])->name('offers.paper.show');
     Route::post('/offers/{offer}/paper', [OfferSignatureController::class, 'storePaper'])->name('offers.paper.store');
     Route::delete('/offers/{offer}/paper', [OfferSignatureController::class, 'destroyPaper'])->name('offers.paper.destroy');
     Route::resource('offers', OfferController::class)->except('show');
+    // No own page: opening the address (link, back button) goes to the edit page instead of a 405
+    Route::get('/offers/{offer}', RedirectController::class)->defaults('destination', '/offers/{offer}/edit')->defaults('status', 302)->whereNumber('offer');
 
     Route::get('/export', [ExportController::class, 'index'])->name('export.index');
     Route::get('/export/csv', [ExportController::class, 'csv'])->name('export.csv');
@@ -140,12 +149,16 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified',
     Route::post('/newsletters/{newsletter}/test', [NewsletterController::class, 'test'])->middleware('throttle:10,1')->name('newsletters.test');
     Route::post('/newsletters/{newsletter}/send', [NewsletterController::class, 'send'])->name('newsletters.send');
     Route::resource('newsletters', NewsletterController::class)->except('show');
+    // No own page: opening the address (link, back button) goes to the edit page instead of a 405
+    Route::get('/newsletters/{newsletter}', RedirectController::class)->defaults('destination', '/newsletters/{newsletter}/edit')->defaults('status', 302)->whereNumber('newsletter');
 
     Route::get('/mail-test', [MailTestController::class, 'index'])->name('mail-test.index');
     Route::post('/mail-test', [MailTestController::class, 'send'])->middleware('throttle:10,1')->name('mail-test.send');
 
     Route::get('/catalog/{catalog}/delete', [CatalogItemController::class, 'delete'])->name('catalog.delete');
     Route::resource('catalog', CatalogItemController::class)->except('show');
+    // No own page: opening the address (link, back button) goes to the edit page instead of a 405
+    Route::get('/catalog/{catalog}', RedirectController::class)->defaults('destination', '/catalog/{catalog}/edit')->defaults('status', 302)->whereNumber('catalog');
 
     Route::prefix('finance')->name('finance.')->group(function () {
         Route::get('/', [FinanceController::class, 'index'])->name('index');
@@ -163,4 +176,6 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified',
     Route::get('/inventory/{inventory}/delete', [InventoryItemController::class, 'delete'])->name('inventory.delete');
     Route::get('/inventory/{inventory}/receipt', [InventoryItemController::class, 'receipt'])->name('inventory.receipt');
     Route::resource('inventory', InventoryItemController::class)->except('show');
+    // No own page: opening the address (link, back button) goes to the edit page instead of a 405
+    Route::get('/inventory/{inventory}', RedirectController::class)->defaults('destination', '/inventory/{inventory}/edit')->defaults('status', 302)->whereNumber('inventory');
 });

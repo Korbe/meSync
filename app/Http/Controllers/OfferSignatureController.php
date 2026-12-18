@@ -68,7 +68,7 @@ class OfferSignatureController extends Controller
         }
 
         if ($offer->accepted_at === null) {
-            throw ValidationException::withMessages(['to' => 'Offene Angebote verschickst du über „Per E-Mail senden“ – der Link ist dort schon drin.']);
+            throw ValidationException::withMessages(['to' => 'Offene Angebote verschickst du über „Zum Unterschreiben senden“ – der Link ist dort schon drin.']);
         }
 
         if (blank($offer->issuer['email'] ?? $request->user()->businessProfile?->email)) {
@@ -99,7 +99,28 @@ class OfferSignatureController extends Controller
 
         $this->signing->withdraw($offer);
 
-        return back()->with('success', "Angebot {$offer->number} wurde zurückgezogen – Link und QR-Code funktionieren nicht mehr.");
+        return back()->with('success', "Angebot {$offer->number} wurde zurückgezogen – annehmen ist nicht mehr möglich. Über „Wieder öffnen“ machst du das rückgängig.");
+    }
+
+    /**
+     * Block the link for now: the offer stays open.
+     */
+    public function lock(Offer $offer): RedirectResponse
+    {
+        Gate::authorize('view', $offer);
+
+        $this->signing->lock($offer);
+
+        return back()->with('success', 'Link gesperrt – Link und QR-Code funktionieren nicht, bis du ihn wieder freigibst.');
+    }
+
+    public function unlock(Offer $offer): RedirectResponse
+    {
+        Gate::authorize('view', $offer);
+
+        $this->signing->unlock($offer);
+
+        return back()->with('success', 'Link wieder freigegeben – auch der QR-Code auf dem Ausdruck funktioniert wieder.');
     }
 
     /**

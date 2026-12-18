@@ -26,4 +26,26 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        // Stale CSRF token where the session popup doesn't run (it handles the app pages and keeps
+        // the entries): signing in/out, password pages and plain forms. Back with a fresh token
+        // instead of the "Page Expired" error page.
+        $exceptions->respond(function ($response, Throwable $e, Request $request) {
+            if ($response->getStatusCode() !== 419 || $request->expectsJson()) {
+                return $response;
+            }
+
+            if ($request->routeIs('logout')) {
+                return redirect()->route('login');
+            }
+
+            $guestPage = $request->routeIs('login', 'login.*', 'two-factor.*', 'password.*', 'register*', 'user-password.*');
+
+            if ($guestPage || ! $request->header('X-Inertia')) {
+                // Login and password pages show the "status", the app pages the "error" toast
+                return back()->with($guestPage ? 'status' : 'error', 'Die Seite war abgelaufen – bitte noch einmal versuchen.');
+            }
+
+            return $response;
+        });
     })->create();

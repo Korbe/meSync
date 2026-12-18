@@ -14,7 +14,7 @@ import { formatDate, formatMoney } from '@/utils/format';
 
 const props = defineProps({
     token: String,
-    state: String,           // sign | confirm | done | declined | expired | withdrawn
+    state: String,           // sign | confirm | done | declined | expired | withdrawn | locked
     onsite: Boolean,
     business: Object,
     offer: Object,
@@ -117,6 +117,7 @@ const documents = computed(() => [
                 <p class="mt-2 text-gray-600">
                     <template v-if="state === 'expired'">Das Angebot {{ offer.number }} war bis {{ formatDate(expires) }} gültig.</template>
                     <template v-else-if="state === 'declined'">Das Angebot {{ offer.number }} kann nicht mehr angenommen werden.</template>
+                    <template v-else-if="state === 'locked'">Der Link zum Angebot {{ offer.number }} ist derzeit nicht freigegeben.</template>
                     <template v-else>Das Angebot {{ offer.number }} wurde zurückgezogen oder durch eine neuere Fassung ersetzt.</template>
                     Bitte wenden Sie sich an {{ business.name }} – gerne erhalten Sie ein aktuelles Angebot.
                 </p>

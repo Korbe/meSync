@@ -277,12 +277,21 @@ class Offer extends Model implements HasMedia
      */
     public function canReopen(): bool
     {
-        return ($this->accepted_at !== null || $this->declined_at !== null) && $this->invoice_id === null;
+        return ($this->accepted_at !== null || $this->declined_at !== null || $this->withdrawn_at !== null) && $this->invoice_id === null;
     }
 
     public function reopen(): void
     {
-        $this->forceFill(['accepted_at' => null, 'declined_at' => null])->save();
+        DB::transaction(function () {
+            // Withdrawn before the link survived it: its link was revoked, it works again
+            if ($this->withdrawn_at !== null && ! $this->signatureRequest()->exists()) {
+                $this->signatureRequests()->whereNull('decision')->whereNotNull('revoked_at')
+                    ->where('revoked_at', '>=', $this->withdrawn_at->copy()->subMinute())
+                    ->latest('id')->limit(1)->update(['revoked_at' => null]);
+            }
+
+            $this->forceFill(['accepted_at' => null, 'declined_at' => null, 'withdrawn_at' => null])->save();
+        });
     }
 
     /**

@@ -48,7 +48,8 @@ class SessionTimeoutTest extends TestCase
         // The CSRF check is off in tests: switch it on for this request
         $this->app['env'] = 'local';
 
-        $this->actingAs(User::factory()->create())
+        // Saving in the app (Inertia): the 419 stays, the popup takes over and keeps the entries
+        $this->actingAs(User::factory()->create())->withHeaders(['X-Inertia' => 'true'])
             ->post(route('customers.store'), ['_token' => 'token-of-the-expired-session', 'last_name' => 'Muster'])
             ->assertStatus(419);
     }

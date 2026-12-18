@@ -67,14 +67,28 @@ class OfferSigning
     }
 
     /**
-     * No longer valid (revised or agreed otherwise): the link and QR code stop working.
+     * Offer withdrawn (revised or agreed otherwise): it can't be accepted any more, the link and
+     * QR code show "no longer valid". Reopened, the same link works again.
      */
     public function withdraw(Offer $offer): void
     {
-        DB::transaction(function () use ($offer) {
-            $offer->signatureRequests()->whereNull('revoked_at')->whereNull('decision')->update(['revoked_at' => now()]);
-            $offer->forceFill(['withdrawn_at' => now()])->save();
-        });
+        $offer->forceFill(['withdrawn_at' => now()])->save();
+    }
+
+    /**
+     * Block the link for now, the offer stays open (e.g. the mail went to the wrong person).
+     */
+    public function lock(Offer $offer): void
+    {
+        $offer->signatureRequest()->whereNull('decision')->update(['locked_at' => now()]);
+    }
+
+    /**
+     * Release the link again: the same link and the QR code on the printed offer work.
+     */
+    public function unlock(Offer $offer): void
+    {
+        $offer->signatureRequest()->whereNull('decision')->update(['locked_at' => null]);
     }
 
     /**

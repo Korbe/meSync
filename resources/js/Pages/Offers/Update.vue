@@ -1,14 +1,13 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import { router } from '@inertiajs/vue3';
-import { EyeIcon, EnvelopeIcon, CheckCircleIcon, XCircleIcon, ArrowUturnLeftIcon, DocumentDuplicateIcon, LockClosedIcon, HandRaisedIcon, DocumentTextIcon } from '@heroicons/vue/24/outline';
+import { EyeIcon, NoSymbolIcon, CheckCircleIcon, XCircleIcon, ArrowUturnLeftIcon, DocumentDuplicateIcon, LockClosedIcon, HandRaisedIcon, DocumentTextIcon } from '@heroicons/vue/24/outline';
 import Layout from '@/Layouts/Layout.vue';
 import VButton from '@/components/VButton.vue';
 import OfferForm from './OfferForm.vue';
 import OfferStatusBadge from './OfferStatusBadge.vue';
 import OfferSigningPanel from './OfferSigningPanel.vue';
 import ContractStatusBadge from '@/Pages/MaintenanceContracts/StatusBadge.vue';
-import SendInvoiceModal from '@/Pages/Invoices/SendInvoiceModal.vue';
 import { confirm, confirmState } from '@/composables/useConfirm';
 import { formatDate, formatDateTime, formatMoney } from '@/utils/format';
 
@@ -29,8 +28,6 @@ const props = defineProps({
     paymentTerms: Array,
     hints: Object,
 });
-
-const sending = ref(false);
 
 // Accepted, billed on completion: the invoice comes after the implementation
 const inImplementation = computed(() => !!props.offer.accepted_at && !props.offer.invoice && props.offer.payment_terms === 'on_completion');
@@ -54,7 +51,19 @@ const decline = async () => {
 };
 
 const reopen = async () => {
-    if (await confirm({ title: 'Entscheidung zurücksetzen?', message: 'Das Angebot ist danach wieder offen.', confirmText: 'Zurücksetzen' })) post('offers.reopen');
+    if (await confirm(props.offer.withdrawn_at
+        ? { title: `Angebot ${props.offer.number} wieder öffnen?`, message: 'Das Angebot ist danach wieder offen, Link und QR-Code funktionieren wieder.', confirmText: 'Wieder öffnen' }
+        : { title: 'Entscheidung zurücksetzen?', message: 'Das Angebot ist danach wieder offen.', confirmText: 'Zurücksetzen' })) post('offers.reopen');
+};
+
+// The offer as a whole: it can't be accepted any more (only blocking the link: "Link sperren" below)
+const withdraw = async () => {
+    if (await confirm({
+        title: `Angebot ${props.offer.number} zurückziehen?`,
+        message: 'Der Kunde kann das Angebot danach nicht mehr annehmen, auch nicht über Link oder QR-Code. Über „Wieder öffnen“ machst du das rückgängig.',
+        confirmText: 'Zurückziehen',
+        variant: 'danger',
+    })) post('offers.withdraw');
 };
 
 // A revised version of an offer the customer has: the old link / QR code should stop working
@@ -88,9 +97,6 @@ const remove = async () => {
             <a :href="route('offers.download', offer.id)" target="_blank" rel="noopener\" class="btn cursor-pointer bg-primary-500 text-white hover:bg-primary-600 hover:shadow-[0_8px_24px_-8px_rgba(31,173,174,0.8)]">
                 <EyeIcon class="mr-2 h-5 w-5" />PDF ansehen
             </a>
-            <VButton variant="secondary" @click="sending = true">
-                <span class="inline-flex items-center"><EnvelopeIcon class="mr-2 h-5 w-5" />Per E-Mail senden</span>
-            </VButton>
             <VButton variant="secondary" @click="duplicate">
                 <span class="inline-flex items-center"><DocumentDuplicateIcon class="mr-2 h-5 w-5" />Kopie erstellen</span>
             </VButton>
@@ -113,6 +119,9 @@ const remove = async () => {
                     <VButton v-if="!offer.sent_at" variant="secondary" @click="markSent">
                         <span class="inline-flex items-center"><HandRaisedIcon class="mr-2 h-5 w-5" />Als übergeben markieren</span>
                     </VButton>
+                    <VButton v-if="offer.sent_at" variant="secondary" @click="withdraw">
+                        <span class="inline-flex items-center"><NoSymbolIcon class="mr-2 h-5 w-5" />Zurückziehen</span>
+                    </VButton>
                     <VButton variant="secondary" @click="decline">
                         <span class="inline-flex items-center"><XCircleIcon class="mr-2 h-5 w-5" />Abgelehnt</span>
                     </VButton>
@@ -122,12 +131,12 @@ const remove = async () => {
                 </template>
                 <VButton v-if="offer.accepted_at && !offer.invoice && !inImplementation" :href="route('invoices.create', { offer: offer.id })" icon="DocumentTextIcon">Rechnung erstellen</VButton>
                 <VButton v-if="canReopen" variant="secondary" @click="reopen">
-                    <span class="inline-flex items-center"><ArrowUturnLeftIcon class="mr-2 h-5 w-5" />Zurücksetzen</span>
+                    <span class="inline-flex items-center"><ArrowUturnLeftIcon class="mr-2 h-5 w-5" />{{ offer.withdrawn_at ? 'Wieder öffnen' : 'Zurücksetzen' }}</span>
                 </VButton>
             </div>
         </section>
 
-        <OfferSigningPanel :offer="offer" :signing="signing" :confirm-mail="confirmMail" />
+        <OfferSigningPanel :offer="offer" :signing="signing" :confirm-mail="confirmMail" :mail="mail" />
 
         <!-- Accepted: what came out of it -->
         <div v-if="inImplementation" class="mb-6 rounded-xl bg-primary-500/[0.06] px-4 py-3 text-sm text-gray-700 ring-1 ring-primary-500/25 dark:text-gray-300">
@@ -163,7 +172,6 @@ const remove = async () => {
             :integrations="integrations" :contentDelivery="contentDelivery" :paymentTerms="paymentTerms" :hints="hints"
             :readonly="locked" is-edit />
 
-        <SendInvoiceModal :show="sending" :document="offer" label="Angebot" :action="route('offers.send', offer.id)" :mail="mail" @close="sending = false" />
 
     </Layout>
 </template>

@@ -2,9 +2,8 @@
 import { ref } from 'vue';
 import { router } from '@inertiajs/vue3';
 import {
-    PencilSquareIcon, LinkIcon, ClipboardDocumentIcon, ClipboardDocumentCheckIcon, DevicePhoneMobileIcon, NoSymbolIcon,
-    ArrowDownTrayIcon, EyeIcon, ShieldCheckIcon, CheckBadgeIcon, XCircleIcon, ArrowUpTrayIcon, TrashIcon, DocumentIcon,
-    EnvelopeIcon, QrCodeIcon,
+    PencilSquareIcon, LinkIcon, ClipboardDocumentIcon, ClipboardDocumentCheckIcon, DevicePhoneMobileIcon,     ArrowDownTrayIcon, EyeIcon, ShieldCheckIcon, CheckBadgeIcon, XCircleIcon, ArrowUpTrayIcon, TrashIcon, DocumentIcon,
+    EnvelopeIcon, QrCodeIcon, LockClosedIcon, LockOpenIcon,
 } from '@heroicons/vue/24/outline';
 import VButton from '@/components/VButton.vue';
 import SendInvoiceModal from '@/Pages/Invoices/SendInvoiceModal.vue';
@@ -21,6 +20,7 @@ const props = defineProps({
     offer: Object,
     signing: Object,
     confirmMail: Object,
+    mail: Object,   // offer mail (open offers): link to sign + offer, terms and privacy policy
 });
 
 const copied = ref(false);
@@ -54,14 +54,15 @@ const requestConfirmation = async () => {
     })) createLink();
 };
 
-const withdraw = async () => {
+const lock = async () => {
     if (await confirm({
-        title: `Angebot ${props.offer.number} zurückziehen?`,
-        message: 'Link und QR-Code funktionieren danach nicht mehr – auch auf dem Papier, das beim Kunden liegt. Das lässt sich nicht rückgängig machen; für eine neue Fassung „Kopie erstellen“.',
-        confirmText: 'Zurückziehen',
-        variant: 'danger',
-    })) router.post(route('offers.withdraw', props.offer.id), {}, { preserveScroll: true });
+        title: 'Link sperren?',
+        message: 'Link und QR-Code funktionieren nicht mehr, bis du den Link wieder freigibst – auch auf dem Ausdruck beim Kunden. Das Angebot selbst bleibt offen.',
+        confirmText: 'Sperren',
+    })) router.post(route('offers.signature.lock', props.offer.id), {}, { preserveScroll: true });
 };
+
+const unlock = () => router.delete(route('offers.signature.unlock', props.offer.id), { preserveScroll: true });
 
 const toggleDpa = (renew) => router.patch(route('offers.renew-dpa', props.offer.id), { renew }, { preserveScroll: true });
 
@@ -113,13 +114,29 @@ const removePaper = async () => {
             </div>
         </div>
 
-        <!-- Link for the customer -->
+        <!-- Ways to sign: mail, on site, QR code on the printed offer -->
         <div v-if="link() && ['sign', 'confirm'].includes(link().state)" class="mt-4">
             <p class="text-sm text-gray-600 dark:text-gray-400">
-                <template v-if="link().state === 'confirm'">Der Kunde bestätigt das Angebot über diesen Link digital – gültig bis <strong>{{ formatDate(link().expires) }}</strong>.</template>
-                <template v-else>Der QR-Code steht auf dem Angebots-PDF, der Link ist in der Angebotsmail. Gültig bis <strong>{{ formatDate(link().expires) }}</strong>.</template>
+                <template v-if="link().state === 'confirm'">Auf Papier angenommen – der Kunde bestätigt das Angebot digital und bekommt danach alles als PDF.</template>
+                <template v-else>So nimmt der Kunde das Angebot digital an – per E-Mail, bei dir vor Ort oder über den QR-Code auf dem Ausdruck.</template>
+                Gültig bis <strong>{{ formatDate(link().expires) }}</strong>.
             </p>
-            <div class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div class="mt-3 flex flex-wrap gap-2">
+                <VButton @click="sending = true">
+                    <span class="inline-flex items-center"><EnvelopeIcon class="mr-2 h-5 w-5" />{{ link().state === 'confirm' ? 'Bestätigung anfordern' : 'Zum Unterschreiben senden' }}</span>
+                </VButton>
+                <a :href="`${link().url}?vor-ort=1`" target="_blank" rel="noopener" class="btn border-gray-200 bg-white text-gray-700 hover:border-gray-300 dark:border-white/10 dark:bg-white/5 dark:text-gray-200">
+                    <DevicePhoneMobileIcon class="mr-2 h-5 w-5" />Vor Ort unterschreiben
+                </a>
+                <VButton variant="secondary" @click="showQr = !showQr">
+                    <span class="inline-flex items-center"><QrCodeIcon class="mr-2 h-5 w-5" />QR-Code</span>
+                </VButton>
+            </div>
+            <div v-if="showQr" class="mt-4 flex items-center gap-4">
+                <img :src="link().qr" alt="QR-Code zum Unterschreiben" class="h-44 w-44 rounded-xl bg-white p-2 ring-1 ring-gray-200">
+                <p class="text-sm text-gray-500">Steht auch auf dem Angebots-PDF. Der Kunde scannt ihn mit dem Handy und unterschreibt dort.</p>
+            </div>
+            <div class="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
                 <div class="flex min-w-0 flex-1 items-center gap-2 rounded-xl bg-gray-50 px-3 py-2 ring-1 ring-gray-200 dark:bg-white/[0.03] dark:ring-white/10">
                     <LinkIcon class="h-4 w-4 shrink-0 text-gray-400" />
                     <span ref="linkText" class="truncate font-mono text-sm text-gray-700 dark:text-gray-300">{{ link().url }}</span>
@@ -128,25 +145,20 @@ const removePaper = async () => {
                         <ClipboardDocumentIcon v-else class="h-5 w-5" />
                     </button>
                 </div>
-                <div class="flex flex-wrap gap-2">
-                    <VButton variant="secondary" @click="showQr = !showQr">
-                        <span class="inline-flex items-center"><QrCodeIcon class="mr-2 h-5 w-5" />QR-Code</span>
-                    </VButton>
-                    <a :href="`${link().url}?vor-ort=1`" target="_blank" rel="noopener" class="btn border-gray-200 bg-white text-gray-700 hover:border-gray-300 dark:border-white/10 dark:bg-white/5 dark:text-gray-200">
-                        <DevicePhoneMobileIcon class="mr-2 h-5 w-5" />Vor Ort unterschreiben
-                    </a>
-                    <VButton v-if="link().state === 'confirm'" variant="secondary" @click="sending = true">
-                        <span class="inline-flex items-center"><EnvelopeIcon class="mr-2 h-5 w-5" />Per E-Mail senden</span>
-                    </VButton>
-                    <VButton v-if="open()" variant="secondary" @click="withdraw">
-                        <span class="inline-flex items-center"><NoSymbolIcon class="mr-2 h-5 w-5" />Zurückziehen</span>
-                    </VButton>
-                </div>
+                <button type="button" class="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-gray-500 hover:bg-gray-500/10 hover:text-gray-700 dark:hover:text-gray-300" @click="lock">
+                    <LockClosedIcon class="h-4 w-4" />Link sperren
+                </button>
             </div>
-            <div v-if="showQr" class="mt-4 flex items-center gap-4">
-                <img :src="link().qr" alt="QR-Code zum Unterschreiben" class="h-44 w-44 rounded-xl bg-white p-2 ring-1 ring-gray-200">
-                <p class="text-sm text-gray-500">Kunde scannt den Code mit seinem Handy und unterschreibt dort.</p>
-            </div>
+        </div>
+
+        <!-- Link blocked: the offer stays open -->
+        <div v-else-if="link()?.state === 'locked'" class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-amber-500/[0.06] px-4 py-3 ring-1 ring-amber-500/25">
+            <p class="text-sm text-gray-700 dark:text-gray-300">
+                <LockClosedIcon class="mr-1 inline h-4 w-4 text-amber-500" />Link gesperrt – Link und QR-Code funktionieren nicht. Das Angebot ist weiterhin offen.
+            </p>
+            <VButton variant="secondary" @click="unlock">
+                <span class="inline-flex items-center"><LockOpenIcon class="mr-2 h-5 w-5" />Link wieder freigeben</span>
+            </VButton>
         </div>
 
         <!-- Accepted on paper: ask for the digital confirmation -->
@@ -163,11 +175,14 @@ const removePaper = async () => {
         <!-- Open offer without a link yet (e.g. sent before digital signing existed) -->
         <div v-else-if="!link() && open()" class="mt-4 flex flex-wrap items-center justify-between gap-3">
             <p class="text-sm text-gray-600 dark:text-gray-400">Noch kein Link zum digitalen Annehmen.</p>
-            <VButton @click="createLink"><span class="inline-flex items-center"><LinkIcon class="mr-2 h-5 w-5" />Link erstellen</span></VButton>
+            <div class="flex flex-wrap gap-2">
+                <VButton v-if="mail" @click="sending = true"><span class="inline-flex items-center"><EnvelopeIcon class="mr-2 h-5 w-5" />Zum Unterschreiben senden</span></VButton>
+                <VButton variant="secondary" @click="createLink"><span class="inline-flex items-center"><LinkIcon class="mr-2 h-5 w-5" />Link erstellen</span></VButton>
+            </div>
         </div>
 
         <p v-else-if="offer.withdrawn_at" class="mt-4 text-sm text-gray-600 dark:text-gray-400">
-            Zurückgezogen am {{ formatDateTime(offer.withdrawn_at) }} – Link und QR-Code funktionieren nicht mehr.
+            Angebot zurückgezogen am {{ formatDateTime(offer.withdrawn_at) }} – der Kunde kann es nicht mehr annehmen. Über „Wieder öffnen“ oben funktionieren Link und QR-Code wieder.
         </p>
 
         <!-- Data processing agreement -->
@@ -200,9 +215,15 @@ const removePaper = async () => {
             </label>
         </div>
 
-        <SendInvoiceModal v-if="confirmMail" :show="sending" :document="{ number: offer.number }" label="Angebot" :mail="confirmMail"
+        <!-- Accepted on paper: ask for the confirmation -->
+        <SendInvoiceModal v-if="offer.accepted_at && confirmMail" :show="sending" :document="{ number: offer.number }" label="Angebot" :mail="confirmMail"
             :action="route('offers.signature.send', offer.id)" :title="`Angebot ${offer.number} digital bestätigen lassen`"
             note="Die Mail enthält einen Button zur Bestätigungsseite. Nach dem Unterschreiben bekommt der Kunde alles als PDF."
+            @close="sending = false" />
+        <!-- Open offer: the offer mail with the link to sign -->
+        <SendInvoiceModal v-else-if="mail" :show="sending" :document="offer" label="Angebot" :mail="mail"
+            :action="route('offers.send', offer.id)" :title="`Angebot ${offer.number} zum Unterschreiben senden`"
+            note="Die Mail enthält einen Button zur Annahme-Seite, dazu Angebot, AGB und Datenschutzerklärung als PDF."
             @close="sending = false" />
     </section>
 </template>

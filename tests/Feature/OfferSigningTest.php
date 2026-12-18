@@ -294,8 +294,75 @@ class OfferSigningTest extends TestCase
 
         $this->post(route('offers.duplicate', $offer), ['withdraw' => true]);
 
-        $this->assertNotNull($offer->fresh()->withdrawn_at);
-        $this->assertNotNull($offer->signatureRequests()->first()->revoked_at);
+        $offer->refresh();
+        $request = $offer->signatureRequests()->first();
+        $this->assertNotNull($offer->withdrawn_at);
+        $this->assertSame('withdrawn', $request->state());
+        $this->logout();
+        $this->get($request->url())->assertInertia(fn (Assert $page) => $page->where('state', 'withdrawn'));
+    }
+
+    public function test_withdrawn_offer_can_be_reopened_with_the_same_link(): void
+    {
+        $offer = $this->offer();
+        $this->post(route('offers.sent', $offer));
+        $request = $offer->fresh()->signatureRequest()->first();
+
+        $this->post(route('offers.withdraw', $offer))->assertSessionHas('success');
+        $this->assertSame('withdrawn', $offer->fresh()->status);
+        $this->assertTrue($offer->fresh()->canReopen());
+
+        $this->post(route('offers.reopen', $offer))->assertSessionHas('success');
+        $this->assertNull($offer->fresh()->withdrawn_at);
+        $this->assertSame('sign', $request->fresh()->state());
+        $this->assertTrue($offer->fresh()->signatureRequest()->first()->is($request));
+    }
+
+    public function test_reopening_restores_the_link_revoked_by_an_earlier_withdrawal(): void
+    {
+        $offer = $this->offer();
+        $this->post(route('offers.sent', $offer));
+        $request = $offer->fresh()->signatureRequest()->first();
+        // Withdrawn before: the link was revoked along with it
+        $request->forceFill(['revoked_at' => now()])->save();
+        $offer->forceFill(['withdrawn_at' => now()])->save();
+
+        $this->post(route('offers.reopen', $offer));
+
+        $this->assertSame('sign', $request->fresh()->state());
+    }
+
+    public function test_link_can_be_locked_and_released_while_the_offer_stays_open(): void
+    {
+        $offer = $this->offer();
+        $this->post(route('offers.sent', $offer));
+        $request = $offer->fresh()->signatureRequest()->first();
+
+        $this->post(route('offers.signature.lock', $offer))->assertSessionHas('success');
+        $this->assertSame('locked', $request->fresh()->state());
+        $this->assertSame('sent', $offer->fresh()->status);
+        $this->get(route('offers.edit', $offer))->assertInertia(fn (Assert $page) => $page->where('signing.link.state', 'locked'));
+
+        $this->logout();
+        $this->get($request->url())->assertInertia(fn (Assert $page) => $page->where('state', 'locked'));
+        $this->sign($request);
+        $this->assertNull($offer->fresh()->accepted_at);
+
+        $this->actingAs($this->user);
+        $this->delete(route('offers.signature.unlock', $offer))->assertSessionHas('success');
+        $this->assertSame('sign', $request->fresh()->state());
+    }
+
+    public function test_sending_the_offer_releases_a_locked_link(): void
+    {
+        Queue::fake();
+        $offer = $this->offer();
+        $this->post(route('offers.sent', $offer));
+        $this->post(route('offers.signature.lock', $offer));
+
+        $this->post(route('offers.send', $offer), ['to' => 'office@duschking.at', 'subject' => 'Angebot'])->assertSessionHas('success');
+
+        $this->assertSame('sign', $offer->fresh()->signatureRequest()->first()->state());
     }
 
     public function test_offer_accepted_on_paper_is_confirmed_digitally(): void

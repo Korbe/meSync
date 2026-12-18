@@ -46,6 +46,7 @@ class SignatureRequest extends Model implements HasMedia
             'first_viewed_at' => 'datetime',
             'last_viewed_at' => 'datetime',
             'revoked_at' => 'datetime',
+            'locked_at' => 'datetime',
             'decided_at' => 'datetime',
             'includes_dpa' => 'boolean',
             'protocol' => 'array',
@@ -97,6 +98,7 @@ class SignatureRequest extends Model implements HasMedia
     /**
      * What the link does right now: sign (open offer) | confirm (accepted on paper) |
      * done (decided through this link) | accepted | declined (decided otherwise) | expired | withdrawn
+     * | locked (blocked for now, the offer stays open)
      */
     public function state(): string
     {
@@ -105,6 +107,7 @@ class SignatureRequest extends Model implements HasMedia
         return match (true) {
             $this->isDecided() => 'done',
             $this->revoked_at !== null, $offer->withdrawn_at !== null => 'withdrawn',
+            $this->locked_at !== null => 'locked',
             $offer->declined_at !== null => 'declined',
             $offer->accepted_at !== null => $this->expires_at && $this->expires_at->isPast() ? 'expired' : 'confirm',
             $offer->valid_until->lt(today()) => 'expired',

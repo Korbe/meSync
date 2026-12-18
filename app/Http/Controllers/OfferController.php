@@ -206,6 +206,9 @@ class OfferController extends Controller
             throw ValidationException::withMessages(['to' => 'Hinterlege zuerst im Profil deine Firmen-E-Mail – an sie gehen die Antworten des Kunden.']);
         }
 
+        // Sent to be signed: a blocked link works again
+        app(OfferSigning::class)->unlock($offer);
+
         SendOfferEmail::dispatch($offer, $validated['to'], $validated['subject'], $validated['message'] ?? null);
 
         return back()->with('success', "Angebot {$offer->number} wird an {$validated['to']} verschickt.");
@@ -260,7 +263,7 @@ class OfferController extends Controller
 
         $offer->reopen();
 
-        return back()->with('success', 'Angebot ist wieder offen.');
+        return back()->with('success', 'Angebot ist wieder offen – auch Link und QR-Code funktionieren wieder.');
     }
 
     public function duplicate(Request $request, Offer $offer, OfferSigning $signing): RedirectResponse
