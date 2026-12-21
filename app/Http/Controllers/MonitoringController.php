@@ -39,7 +39,7 @@ class MonitoringController extends Controller
         $monitor->forceFill(['user_id' => $request->user()->id])->save();
 
         // First result right away instead of in up to five minutes
-        $checker->check($monitor->load(['user', 'customer']));
+        $checker->check($monitor->load(['user', 'customer']), retry: false);
 
         return back()->with('success', "„{$monitor->name}“ wird ab jetzt überwacht.");
     }
@@ -80,7 +80,7 @@ class MonitoringController extends Controller
     {
         Gate::authorize('update', $monitor);
 
-        $checker->check($monitor->load(['user', 'customer']));
+        $checker->check($monitor->load(['user', 'customer']), retry: false);
 
         return back()->with(
             $monitor->status === 'down' || $monitor->error ? 'error' : 'success',

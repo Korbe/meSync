@@ -10,6 +10,7 @@ use App\Notifications\SiteDownNotification;
 use App\Notifications\SiteRecoveredNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use App\Services\SiteMonitor;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
@@ -45,13 +46,14 @@ class SiteMonitorTest extends TestCase
         return $site;
     }
 
-    public function test_site_is_marked_down_after_two_failures_and_owner_is_notified_once(): void
+    public function test_site_is_marked_down_after_three_failures_and_owner_is_notified_once(): void
     {
         $monitor = $this->monitor();
         Http::fake(['kunde.example/*' => Http::response('Fehler', 500), 'kunde.example' => Http::response('Fehler', 500)]);
 
         $this->artisan('sites:check')->assertSuccessful();
-        $this->assertNull($monitor->fresh()->status);    // first failure: no alarm yet
+        $this->artisan('sites:check');
+        $this->assertNull($monitor->fresh()->status);    // two failures: no alarm yet
         Notification::assertNothingSent();
 
         $this->artisan('sites:check');
@@ -61,6 +63,39 @@ class SiteMonitorTest extends TestCase
 
         $this->artisan('sites:check');
         Notification::assertSentToTimes($monitor->user, SiteDownNotification::class, 1);
+    }
+
+    public function test_a_timeout_is_tried_again_before_it_counts_as_a_failure(): void
+    {
+        $monitor = $this->monitor();
+        $this->app->instance(SiteMonitor::class, new class extends SiteMonitor
+        {
+            protected function pause(int $seconds): void {}
+        });
+
+        // Slow host: the first try times out, the second one answers
+        Http::fakeSequence('kunde.example*')
+            ->pushFailedConnection('cURL error 28: Operation timed out after 30000 milliseconds with 0 bytes received')
+            ->push('OK', 200);
+
+        $this->artisan('sites:check')->assertSuccessful();
+
+        $this->assertSame('up', $monitor->fresh()->status);
+        $this->assertSame(0, $monitor->fresh()->failures);
+        Http::assertSentCount(2);
+    }
+
+    public function test_a_check_by_hand_does_not_try_again(): void
+    {
+        $monitor = $this->monitor();
+        Http::fakeSequence('kunde.example*')
+            ->pushFailedConnection('cURL error 28: Operation timed out')
+            ->push('OK', 200);
+
+        app(SiteMonitor::class)->check($monitor->load(['user', 'customer']), retry: false);
+
+        $this->assertSame(1, $monitor->fresh()->failures);
+        Http::assertSentCount(1);
     }
 
     public function test_recovery_sends_an_all_clear(): void

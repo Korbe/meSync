@@ -6,6 +6,7 @@ use App\Models\Monitor;
 use App\Notifications\SiteDownNotification;
 use App\Notifications\SiteRecoveredNotification;
 use App\Notifications\SslExpiringNotification;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Throwable;
@@ -16,17 +17,30 @@ use Throwable;
 class SiteMonitor
 {
     /** Consecutive failed checks before a site counts as down (avoids alarms on a single hiccup). */
-    public const FAILURES_BEFORE_DOWN = 2;
+    public const FAILURES_BEFORE_DOWN = 3;
+
+    /** Waiting for the answer: some hosts answer requests from data centres very slowly, they still are up. */
+    public const TIMEOUT_SECONDS = 30;
+
+    /** Slower than this counts as up, but is marked as slow. */
+    public const SLOW_MS = 10_000;
+
+    /** Seconds before the second try after a timeout or a dropped connection. */
+    protected const RETRY_DELAY_SECONDS = 3;
 
     /** Warn when the certificate expires within this many days (Let's Encrypt renews 30 days ahead). */
     public const SSL_WARNING_DAYS = 14;
 
-    public function check(Monitor $monitor): void
+    /**
+     * @param  bool  $retry  second try after a timeout; off when checking by hand, so the page
+     *                       doesn't wait for more than a minute
+     */
+    public function check(Monitor $monitor, bool $retry = true): void
     {
         // The demo account's websites are made up: simulate, never request real domains
         [$up, $responseMs, $error] = $monitor->user->isDemo()
             ? [true, random_int(90, 420), null]
-            : $this->probe($monitor);
+            : $this->probe($monitor, $retry);
 
         $monitor->checked_at = now();
         $monitor->response_ms = $responseMs;
@@ -55,12 +69,33 @@ class SiteMonitor
     /**
      * @return array{bool, int|null, string|null}
      */
-    protected function probe(Monitor $monitor): array
+    protected function probe(Monitor $monitor, bool $retry = true): array
+    {
+        $result = $this->request($monitor);
+
+        // Timeout or dropped connection: once more after a short pause before it counts as a failure
+        if ($retry && $result[3]) {
+            $this->pause(self::RETRY_DELAY_SECONDS);
+            $result = $this->request($monitor);
+        }
+
+        return array_slice($result, 0, 3);
+    }
+
+    protected function pause(int $seconds): void
+    {
+        sleep($seconds);
+    }
+
+    /**
+     * @return array{bool, int|null, string|null, bool}  up, response time, error, worth retrying
+     */
+    protected function request(Monitor $monitor): array
     {
         $started = microtime(true);
 
         try {
-            $request = Http::timeout(10)
+            $request = Http::timeout(self::TIMEOUT_SECONDS)
                 ->connectTimeout(10)
                 ->withUserAgent('meSync-Monitor/1.0 (+https://korbitsch.at)');
 
@@ -74,16 +109,18 @@ class SiteMonitor
 
             // Without credentials the password prompt itself shows the server is up
             if ($response->status() === 401 && $monitor->auth === 'accept_401') {
-                return [true, $ms, null];
+                return [true, $ms, null, false];
             }
 
             return $response->status() < 400
-                ? [true, $ms, null]
+                ? [true, $ms, null, false]
                 : [false, $ms, $response->status() === 401
                     ? 'HTTP 401 – Passwortschutz: Zugangsdaten hinterlegen'
-                    : "HTTP {$response->status()}"];
+                    : "HTTP {$response->status()}", false];
+        } catch (ConnectionException $e) {
+            return [false, null, mb_substr($e->getMessage(), 0, 250), true];
         } catch (Throwable $e) {
-            return [false, null, mb_substr($e->getMessage(), 0, 250)];
+            return [false, null, mb_substr($e->getMessage(), 0, 250), false];
         }
     }
 

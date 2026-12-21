@@ -290,6 +290,7 @@ const duration = (minutes) => {
                             <div class="font-mono text-[10px] uppercase tracking-[0.15em] text-gray-500">Antwortzeit</div>
                             <div class="relative z-10 mt-1 text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">
                                 {{ site.response_ms ? `${site.response_ms} ms` : '–' }}
+                                <span v-if="site.response_ms > 10000" class="text-[10px] font-semibold text-amber-600 dark:text-accent" title="Über 10 Sekunden: erreichbar, aber sehr langsam">langsam</span>
                                 <span v-if="site.avg_response_ms" class="text-[10px] font-normal text-gray-500">Ø {{ site.avg_response_ms }}</span>
                             </div>
                             <svg v-if="sparkline(site.timeline)" viewBox="0 0 100 30" preserveAspectRatio="none" class="absolute inset-x-0 bottom-0 h-8 w-full opacity-70">

@@ -144,7 +144,7 @@ class MonitoringTest extends TestCase
 
         $this->history($stable, array_fill(0, 10, true));
         // single hiccup (no outage), then an outage of 3 checks that ended, then down again right now
-        $this->history($flaky, [true, false, true, false, false, false, true, true, false, false]);
+        $this->history($flaky, [true, false, true, false, false, false, true, false, false, false]);
 
         $this->actingAs($user)->get(route('monitoring.index'))
             ->assertInertia(fn (Assert $page) => $page
@@ -153,13 +153,13 @@ class MonitoringTest extends TestCase
                 ->has('sites.0.timeline', 48)
                 ->where('sites.0.name', 'Stabil')
                 ->where('sites.0.uptime.24h', 100)
-                ->where('sites.1.uptime.24h', 40)
+                ->where('sites.1.uptime.24h', 30)
                 ->where('sites.1.incidents_30d', 2)
                 ->has('unmonitored', 1)
                 ->where('unmonitored.0.name', 'Aus')
                 ->where('summary.total', 2)
                 ->where('summary.down', 1)
-                ->where('summary.uptime_30d', 70)
+                ->where('summary.uptime_30d', 65)
                 ->has('incidents', 2)
                 ->where('incidents.0.ended_at', null)                 // current outage first, still running
                 ->where('incidents.1.minutes', 30)

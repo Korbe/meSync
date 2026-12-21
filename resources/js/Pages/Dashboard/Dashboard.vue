@@ -140,7 +140,7 @@ const sitesDown = computed(() => props.sites.filter(site => site.status === 'dow
                             </div>
                             <span class="text-right text-xs text-gray-500">
                                 <template v-if="site.status === 'down'"><span class="text-red-600 dark:text-red-400">{{ timeAgo(site.status_since).replace('vor ', 'seit ') }}</span></template>
-                                <template v-else-if="site.response_ms">{{ site.response_ms }} ms</template>
+                                <template v-else-if="site.response_ms">{{ site.response_ms }} ms<span v-if="site.response_ms > 10000" class="ml-1 font-semibold text-amber-600 dark:text-accent">langsam</span></template>
                             </span>
                         </Link>
                     </li>

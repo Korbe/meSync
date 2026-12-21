@@ -57,7 +57,7 @@ const statusText = computed(() => ({
                     </div>
                     <div class="rounded-xl bg-gray-50 p-3 dark:bg-white/[0.03]">
                         <dt class="flex items-center gap-1 font-mono text-[11px] uppercase tracking-[0.18em] text-gray-500"><BoltIcon class="h-3.5 w-3.5" />Antwortzeit</dt>
-                        <dd class="mt-1 font-medium text-gray-900 dark:text-gray-100">{{ monitor.response_ms ? `${monitor.response_ms} ms` : '–' }}</dd>
+                        <dd class="mt-1 font-medium text-gray-900 dark:text-gray-100">{{ monitor.response_ms ? `${monitor.response_ms} ms` : '–' }}<span v-if="monitor.response_ms > 10000" class="ml-1.5 text-xs font-semibold text-amber-600 dark:text-accent">langsam</span></dd>
                     </div>
                     <div class="rounded-xl p-3" :class="sslDays !== null && sslDays < 14 ? 'bg-red-500/10 ring-1 ring-red-500/25' : 'bg-gray-50 dark:bg-white/[0.03]'">
                         <dt class="flex items-center gap-1 font-mono text-[11px] uppercase tracking-[0.18em] text-gray-500"><LockClosedIcon class="h-3.5 w-3.5" />SSL gültig bis</dt>
